@@ -69,7 +69,13 @@ EMPTY_LIBRARY_MARKERS = (
 
 def _looks_logged_out(url: str) -> bool:
     lowered = (url or "").lower()
-    return "login" in lowered or "accounts.pixiv.net" in lowered
+    if "login" in lowered:
+        return True
+    try:
+        host = urlsplit(lowered).hostname
+    except ValueError:
+        return False
+    return host == "accounts.pixiv.net"
 
 
 def fetch_library_html(

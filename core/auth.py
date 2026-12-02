@@ -281,7 +281,13 @@ def cookies_to_jar(cookies: list[dict[str, Any]]) -> dict[str, str]:
 
 def _looks_logged_out(url: str) -> bool:
     lowered = (url or "").lower()
-    return "login" in lowered or "accounts.pixiv.net" in lowered
+    if "login" in lowered:
+        return True
+    try:
+        host = urlsplit(lowered).hostname
+    except ValueError:
+        return False
+    return host == "accounts.pixiv.net"
 
 
 def _verify_login(page: Any, timeout_ms: int = 30000) -> bool:

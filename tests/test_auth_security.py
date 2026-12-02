@@ -311,3 +311,28 @@ def test_no_secret_in_logs_during_full_flow(tmp_path, caplog):
     dumped = "\n".join(r.getMessage() for r in caplog.records)
     assert secret not in dumped
     assert secret not in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Logged-out detection matches the login host exactly
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url, expected",
+    [
+        ("https://accounts.pixiv.net/", True),
+        ("https://accounts.pixiv.net/login?return_to=x", True),
+        ("https://accounts.booth.pm/login", True),
+        ("https://accounts.booth.pm/library", False),
+        ("https://accounts.pixiv.net.example.com/library", False),
+        ("https://example.com/?next=accounts.pixiv.net", False),
+        ("", False),
+        ("http://[::1", False),
+    ],
+)
+def test_looks_logged_out_uses_exact_host(url, expected):
+    from core import auth, purchases
+
+    assert auth._looks_logged_out(url) is expected
+    assert purchases._looks_logged_out(url) is expected
