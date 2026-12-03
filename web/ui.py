@@ -184,7 +184,10 @@ function sortedRows(filter=true) {
   return filter&&q?rows.filter(i=>searchText.get(i.item_id).includes(q)):rows;
 }
 function card(i){const list=current();const owner=memberships(i.item_id).map(m=>listMap.get(String(m.list_id))?.name).filter(Boolean).join(' / ');const img=imageURL(i.thumbnail),href=itemURL(i),cover=`<span class="no-image">${esc(t('画像なし'))}</span>${img?`<img src="${esc(img)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`:''}`;return `<article class="product" data-item="${esc(i.item_id)}">${href?`<a class="cover" href="${esc(href)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(t('open_item',{title:i.title}))}">${cover}</a>`:`<div class="cover">${cover}</div>`}<div class="product-info"><p class="shop">${esc(i.shop||t('ショップ名未取得'))}</p><h2>${esc(i.title)}</h2><div class="meta"><span>${esc(i.source==='url'?t('URLから追加'):i.purchase_date||t('購入日未取得'))}</span><span class="badge">${esc(owner||t('未分類'))}</span></div><div class="product-actions"><button data-write data-dl="${esc(i.item_id)}">${esc(t('ダウンロード'))}</button>${list?`<button data-write data-remove="${esc(i.item_id)}" aria-label="${esc(t('remove_item',{title:i.title}))}">${esc(t('外す'))}</button>`:!owner?`<button data-write data-choose="${esc(i.item_id)}">${esc(t('リストへ'))}</button>`:''}${i.source==='url'?`<button data-write data-delete="${esc(i.item_id)}" aria-label="${esc(t('delete_item',{title:i.title}))}">${esc(t('削除'))}</button>`:''}</div></div></article>`;}
+// Keyed by markup: unchanged pages keep their nodes, decoded images and focus.
+let gridMarkup=null,searchTimer=0;
 function render(){
+  clearTimeout(searchTimer);
   const list=current(),query=$('search').value.trim();
   $('view-title').textContent=list?list.name:t(view==='all'?'すべての商品':'未分類');
   $('b-add-items').hidden=!list;$('b-delete-list').hidden=!list;
@@ -194,7 +197,8 @@ function render(){
   page=Math.min(page,pages);
   $('result-count').textContent=t('items',{count:rows.length});
   $('library-total').textContent=t('library_total',{count:data.items.length});
-  $('grid').innerHTML=rows.slice((page-1)*size,page*size).map(card).join('');
+  const markup=rows.slice((page-1)*size,page*size).map(card).join('');
+  if(markup!==gridMarkup){$('grid').innerHTML=markup;gridMarkup=markup;}
   $('empty').hidden=rows.length>0;
   $('empty-title').textContent=t(query?'該当する商品がありません':list?'このリストはまだ空です':
     view==='unclassified'?'すべての商品が分類済みです':'ライブラリをはじめましょう');
@@ -247,7 +251,11 @@ $('b-add-url').onclick=openUrlAdd;
 $('url-add-form').onsubmit=ev=>{ev.preventDefault();const url=$('url-add-input').value.trim(),list=$('url-list').value;if(!url||!list)return;action('URLから商品を追加しています…',async()=>{await request('/lists',{action:'add-url',list,url});await reload();$('url-add-dialog').close();selectView(list);say('URLからリストに追加しました。');});};
 $('b-add-items').onclick=()=>openAdd();$('candidate-search').oninput=()=>{candidatePage=1;renderCandidates();};$('candidate-prev').onclick=()=>{candidatePage--;renderCandidates();};$('candidate-next').onclick=()=>{candidatePage++;renderCandidates();};
 $('b-delete-list').onclick=()=>{const list=current();if(!list||!confirm(t('delete_list',{name:list.name})))return;action('リストを削除しています…',async()=>{await request('/lists',{action:'delete',name:String(list.list_id)});selectView('all');await reload();say('リストを削除しました。商品は保持しています。');});};
-$('search').oninput=()=>{page=1;render();};
+// Typing settles before the grid is rebuilt; IME composition renders once, when committed.
+$('search').oninput=ev=>{page=1;clearTimeout(searchTimer);if(!ev.isComposing)searchTimer=setTimeout(render,150);};
+$('search').addEventListener('compositionend',()=>{page=1;render();});
+$('search').addEventListener('keydown',ev=>{if(ev.key==='Enter'&&!ev.isComposing)render();else if(ev.key==='Escape'&&!ev.isComposing&&$('search').value){ev.preventDefault();$('search').value='';page=1;render();}});
+document.addEventListener('keydown',ev=>{if(ev.key!=='/'||ev.ctrlKey||ev.metaKey||ev.altKey||ev.isComposing||document.querySelector('dialog[open]')||ev.target.closest?.('input,select,textarea,[contenteditable]'))return;ev.preventDefault();$('search').focus();$('search').select();});
 $('sel-sort').onchange=()=>{
   page=1;
   const list=current(),sort=$('sel-sort').value;
@@ -440,7 +448,7 @@ def render_index(
 <div class="connection"><button id="theme" type="button" aria-label="ダークモード" aria-pressed="{str(theme == "dark").lower()}"><svg class="theme-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.9 13.3A9 9 0 0 1 10.7 3.1 9 9 0 1 0 20.9 13.3Z"/></svg><svg class="theme-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4"/></svg></button><select id="language" aria-label="Language / 言語"><option value="ja">JA — 日本語</option><option value="en">EN — English</option></select><span class="auth-state" id="auth-state">Cookieを確認中</span><button id="b-cookie" data-write>Cookieを登録</button><a id="terms-link" href="/third-party-terms" target="_blank" rel="noopener">第三者ソフトウェアの利用条件・データ通知</a></div></aside>
 <main id="main"><header class="topbar"><div><h1 id="view-title">すべての商品</h1></div><div class="actions"><button id="b-update" class="primary" data-write><span>BOOTHと同期</span><span aria-hidden="true">→</span></button><button id="b-add-url" data-write>URLから追加</button><button id="b-refresh" data-write>表示更新</button></div></header>
 <div id="msg" class="notice" role="status" aria-live="polite">{html.escape(error_text)}</div>
-<div class="toolbar"><div class="search"><input id="search" type="search" placeholder="商品名・ショップ名で検索" aria-label="商品を検索"></div><label for="sel-sort">商品の並び順<select id="sel-sort"><option value="newest">購入順（新しい順）</option><option value="oldest">購入順（古い順）</option><option value="name">名前順</option><option value="shop">ショップ順</option></select></label><button id="b-add-items" class="primary" data-write hidden>商品を追加</button><button id="b-delete-list" hidden>リスト削除</button></div>
+<div class="toolbar"><div class="search"><input id="search" type="search" aria-keyshortcuts="/" placeholder="商品名・ショップ名で検索" aria-label="商品を検索"></div><label for="sel-sort">商品の並び順<select id="sel-sort"><option value="newest">購入順（新しい順）</option><option value="oldest">購入順（古い順）</option><option value="name">名前順</option><option value="shop">ショップ順</option></select></label><button id="b-add-items" class="primary" data-write hidden>商品を追加</button><button id="b-delete-list" hidden>リスト削除</button></div>
 <div class="summary"><span id="result-count">{len(data["items"])} 商品</span><span id="library-total"></span></div>
 <section id="grid" class="grid" aria-label="商品一覧">{"".join(cards)}</section><div id="empty" class="empty" hidden><h2 id="empty-title"></h2><ol id="empty-steps" class="steps" hidden><li>「Cookieを登録」から、BOOTH / pixiv の Cookie JSON を選びます（登録済みならこの手順は不要です）。</li><li>「BOOTHと同期」で購入一覧を取り込みます。</li><li>商品を「リストへ」で分類し、「ダウンロード」で保存します。</li></ol><button id="empty-cookie" class="primary" data-write>Cookieを登録</button></div>
 <div id="pager" class="pager" hidden><button id="page-prev">前のページ</button><span id="page-label"></span><button id="page-next">次のページ</button></div>

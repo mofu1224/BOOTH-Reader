@@ -332,3 +332,80 @@ def test_failed_poll_still_waits_for_its_other_pending_request(live_ui):
             for route in pending:
                 route.fulfill(json={"download": {"running": False, "ok": None, "error": ""}})
             browser.close()
+
+
+def test_search_typing_and_ime_rebuild_the_grid_once_settled(live_ui):
+    with sync_playwright() as pw:
+        browser = launch_browser(pw, headless=True)
+        try:
+            page = browser.new_page()
+            page.goto(live_ui)
+            expect(page.locator("#grid .product")).to_have_count(3)
+            page.evaluate("""() => {
+                window.rebuilds=0;
+                new MutationObserver(()=>window.rebuilds++)
+                    .observe(document.getElementById('grid'),{childList:true});
+            }""")
+            page.locator("#search").press_sequentially("タイトル1", delay=20)
+            expect(page.locator("#grid .product")).to_have_count(1)
+            assert page.evaluate("rebuilds") == 1
+            # Uncommitted IME text never renders; committing it renders once.
+            page.evaluate("""() => {
+                const s=document.getElementById('search');
+                s.value='zz';
+                s.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));
+            }""")
+            page.wait_for_timeout(400)
+            expect(page.locator("#grid .product")).to_have_count(1)
+            page.evaluate(
+                "document.getElementById('search')"
+                ".dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))"
+            )
+            expect(page.locator("#grid .product")).to_have_count(0)
+            expect(page.locator("#empty-title")).to_have_text("該当する商品がありません")
+        finally:
+            browser.close()
+
+
+def test_rerender_with_unchanged_results_keeps_card_nodes(live_ui):
+    with sync_playwright() as pw:
+        browser = launch_browser(pw, headless=True)
+        try:
+            page = browser.new_page()
+            page.goto(live_ui)
+            expect(page.locator("#grid .product")).to_have_count(3)
+            page.locator("#grid .product button").first.focus()
+            page.evaluate("window.firstCard=document.querySelector('#grid .product')")
+            page.evaluate("render()")
+            assert page.evaluate("firstCard===document.querySelector('#grid .product')")
+            assert page.evaluate("document.activeElement.closest('#grid')!==null")
+            page.locator("#sel-sort").select_option("name")
+            expect(page.locator("#grid .product").first).to_have_attribute("data-item", "id0")
+        finally:
+            browser.close()
+
+
+def test_slash_focuses_search_and_escape_clears_it(live_ui):
+    with sync_playwright() as pw:
+        browser = launch_browser(pw, headless=True)
+        try:
+            page = browser.new_page()
+            page.goto(live_ui)
+            expect(page.locator("#grid .product")).to_have_count(3)
+            expect(page.locator("#search")).to_have_attribute("aria-keyshortcuts", "/")
+            page.locator("body").click(position={"x": 1, "y": 1})
+            page.keyboard.press("/")
+            expect(page.locator("#search")).to_be_focused()
+            expect(page.locator("#search")).to_have_value("")
+            page.keyboard.type("タイトル2")
+            page.keyboard.press("Enter")
+            expect(page.locator("#grid .product")).to_have_count(1)
+            # "/" inside the field is ordinary text, not a shortcut.
+            page.keyboard.press("/")
+            expect(page.locator("#search")).to_have_value("タイトル2/")
+            page.keyboard.press("Escape")
+            expect(page.locator("#search")).to_have_value("")
+            expect(page.locator("#search")).to_be_focused()
+            expect(page.locator("#grid .product")).to_have_count(3)
+        finally:
+            browser.close()
