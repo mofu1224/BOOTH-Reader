@@ -40,7 +40,7 @@
   "input_count": 2770,
   "input_hashes": {
     ".gitattributes": "a3d31f01633299ca9279de8092588b56675fc43bdd0bc372fb13b2a395a19812",
-    ".github/workflows/ci.yml": "a0d83098d29a2cdaf290d9d2584f297ac29bb93e95562cafc9bb81e0e87473b4",
+    ".github/workflows/ci.yml": "30d9b4f0413f093aa54a668d902986ff69ec8091c05e94e934aa0781f9cc870b",
     ".gitignore": "251f811e24d9e566c7cb99e48b22b358f4146fd1e806746b1ee7d722596835c5",
     ".gitleaks.toml": "398b6048ff2e3a8acb438ff2ad1053d08015268e54e9055144c6dfd124d9e553",
     "CHANGELOG.md": "a9c546eb67ae852cd698b9eecec57c6dac829c1936c18ab95ee098f1a310baef",
@@ -2810,7 +2810,7 @@
     "web/i18n.py": "96773d70da505eb94e4a7c71793c848959721fb469cc8b923b5c75c0625b7f79",
     "web/ui.py": "90d6bdd62406d7c704a36c02fcc7490b4af19b8a5f8832c97fe03ff9b6a9a571"
   },
-  "date": "2026-12-02",
+  "date": "2026-12-04",
   "input_hash_scheme": "SHA-256; Git text/eol normalized, -text originals byte-preserved",
   "supported_targets": [
     "windows-x64",
