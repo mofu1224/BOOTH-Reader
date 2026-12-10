@@ -1867,5 +1867,26 @@
     "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "size": 11357,
     "source": "opentelemetry_api-1.45.2-py3-none-any.whl"
+  },
+  {
+    "path": "THIRD_PARTY_LICENSES/filelock-4.3.0/608c89d5060a-filelock-4.3.0.dist-info_licenses_LICENSE",
+    "original_path": "filelock-4.3.0.dist-info/licenses/LICENSE",
+    "sha256": "608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48",
+    "size": 1088,
+    "source": "filelock-4.3.0-py3-none-any.whl"
+  },
+  {
+    "path": "THIRD_PARTY_LICENSES/filelock-4.3.0/feec665d3f93-filelock-4.3.0_docs_license.rst",
+    "original_path": "filelock-4.3.0/docs/license.rst",
+    "sha256": "feec665d3f93b49689f5a94040c514454bb8aeea2ca9f8edf58f6ab7536f8298",
+    "size": 111,
+    "source": "https://files.pythonhosted.org/packages/6c/bf/a895b0b8e83d0a64d134f658e393e83998abfc22bbb8b58181ce55268706/filelock-4.3.0.tar.gz"
+  },
+  {
+    "path": "THIRD_PARTY_LICENSES/filelock-4.3.0/608c89d5060a-filelock-4.3.0_LICENSE",
+    "original_path": "filelock-4.3.0/LICENSE",
+    "sha256": "608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48",
+    "size": 1088,
+    "source": "https://files.pythonhosted.org/packages/6c/bf/a895b0b8e83d0a64d134f658e393e83998abfc22bbb8b58181ce55268706/filelock-4.3.0.tar.gz"
   }
 ]

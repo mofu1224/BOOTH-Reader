@@ -370,9 +370,9 @@
       "sha256": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e"
     },
     {
-      "component": "filelock-4.2.1",
-      "source_path": "filelock-4.2.1.dist-info/licenses/LICENSE",
-      "retained_path": "THIRD_PARTY_LICENSES/macos/filelock-4.2.1/608c89d5060a-LICENSE",
+      "component": "filelock-4.3.0",
+      "source_path": "filelock-4.3.0.dist-info/licenses/LICENSE",
+      "retained_path": "THIRD_PARTY_LICENSES/macos/filelock-4.3.0/608c89d5060a-LICENSE",
       "sha256": "608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48"
     },
     {

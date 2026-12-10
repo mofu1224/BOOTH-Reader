@@ -1,5 +1,6 @@
 {
-  "url": "https://pypi.org/pypi/filelock/4.2.1/json",
+  "url": "https://pypi.org/pypi/filelock/4.3.0/json",
+  "response_sha256": "5ffc90af7dd713332db7b741bc6c74369e719732ecef173688edb2d92da8588c",
   "info": {
     "author": null,
     "author_email": null,
@@ -7,7 +8,6 @@
     "classifiers": [
       "Development Status :: 5 - Production/Stable",
       "Intended Audience :: Developers",
-      "License :: OSI Approved :: MIT License",
       "Operating System :: OS Independent",
       "Programming Language :: Python",
       "Programming Language :: Python :: 3 :: Only",
@@ -16,11 +16,10 @@
       "Programming Language :: Python :: 3.13",
       "Programming Language :: Python :: 3.14",
       "Programming Language :: Python :: 3.15",
-      "Topic :: Internet",
       "Topic :: Software Development :: Libraries",
       "Topic :: System"
     ],
-    "description": "# filelock\n\n[![PyPI](https://img.shields.io/pypi/v/filelock)](https://pypi.org/project/filelock/)\n[![Supported Python versions](https://img.shields.io/pypi/pyversions/filelock.svg)](https://pypi.org/project/filelock/)\n[![Documentation status](https://readthedocs.org/projects/py-filelock/badge/?version=latest)](https://py-filelock.readthedocs.io/en/latest/?badge=latest)\n[![Downloads](https://static.pepy.tech/badge/filelock/month)](https://pepy.tech/project/filelock)\n[![check](https://github.com/tox-dev/py-filelock/actions/workflows/check.yaml/badge.svg)](https://github.com/tox-dev/py-filelock/actions/workflows/check.yaml)\n\nFor more information checkout the [official documentation](https://py-filelock.readthedocs.io/en/latest/index.html).\n",
+    "description": "# filelock\n\n[![PyPI](https://img.shields.io/pypi/v/filelock)](https://pypi.org/project/filelock/)\n[![Supported Python versions](https://img.shields.io/pypi/pyversions/filelock.svg)](https://pypi.org/project/filelock/)\n[![Documentation status](https://readthedocs.org/projects/py-filelock/badge/?version=latest)](https://py-filelock.readthedocs.io/en/latest/?badge=latest)\n[![Downloads](https://static.pepy.tech/badge/filelock/month)](https://pepy.tech/project/filelock)\n[![check](https://github.com/tox-dev/py-filelock/actions/workflows/check.yaml/badge.svg)](https://github.com/tox-dev/py-filelock/actions/workflows/check.yaml)\n[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tox-dev/filelock/badge)](https://scorecard.dev/viewer/?uri=github.com/tox-dev/filelock)\n[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16250/badge)](https://www.bestpractices.dev/projects/16250)\n\nFor more information checkout the [official documentation](https://py-filelock.readthedocs.io/en/latest/index.html).\n",
     "description_content_type": "text/markdown",
     "docs_url": null,
     "download_url": null,
@@ -31,7 +30,7 @@
     },
     "dynamic": null,
     "home_page": null,
-    "keywords": "application, cache, directory, log, user",
+    "keywords": "file, lock, synchronization",
     "license": null,
     "license_expression": "MIT",
     "license_files": [
@@ -44,17 +43,18 @@
     "platform": null,
     "project_url": "https://pypi.org/project/filelock/",
     "project_urls": {
+      "Changelog": "https://py-filelock.readthedocs.io/en/latest/changelog.html",
       "Documentation": "https://py-filelock.readthedocs.io",
-      "Homepage": "https://github.com/tox-dev/py-filelock",
-      "Source": "https://github.com/tox-dev/py-filelock",
-      "Tracker": "https://github.com/tox-dev/py-filelock/issues"
+      "Homepage": "https://github.com/tox-dev/filelock",
+      "Source": "https://github.com/tox-dev/filelock",
+      "Tracker": "https://github.com/tox-dev/filelock/issues"
     },
     "provides_extra": null,
-    "release_url": "https://pypi.org/project/filelock/4.2.1/",
+    "release_url": "https://pypi.org/project/filelock/4.3.0/",
     "requires_dist": null,
     "requires_python": ">=3.11",
     "summary": "A platform independent file lock.",
-    "version": "4.2.1",
+    "version": "4.3.0",
     "yanked": false,
     "yanked_reason": null
   },
@@ -62,24 +62,24 @@
     {
       "comment_text": null,
       "core-metadata": {
-        "sha256": "bfaf7126025d4e55327f6d9497b754e469b5ce54224d46e6118150dd13598037"
+        "sha256": "2c065c60af9331d77ce8ba03ec443eea00a2b6d93cf69fc92f17fbf587cdbf9f"
       },
       "digests": {
-        "blake2b_256": "2800db89d339bc4ecdc8087fa7b8607ba22ffc27bf96286f340c9620bea428b3",
-        "md5": "49e4d55f00a3b71a24911c305f9223bf",
-        "sha256": "7be2662e9e826b9bba28afc0f843a123280d799a2ea44bb5d35ccec67905ae44"
+        "blake2b_256": "6866870b527908a06c7ec0e91239bd2c4d0bb22921efd4f915428b4e47d461a6",
+        "md5": "091a18d6a46f6487092b43d66e5bc333",
+        "sha256": "f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979"
       },
       "downloads": -1,
-      "filename": "filelock-4.2.1-py3-none-any.whl",
+      "filename": "filelock-4.3.0-py3-none-any.whl",
       "has_sig": false,
-      "md5_digest": "49e4d55f00a3b71a24911c305f9223bf",
+      "md5_digest": "091a18d6a46f6487092b43d66e5bc333",
       "packagetype": "bdist_wheel",
       "python_version": "py3",
       "requires_python": ">=3.11",
-      "size": 162455,
-      "upload_time": "2026-10-17T16:48:12",
-      "upload_time_iso_8601": "2026-10-17T16:48:12.937020Z",
-      "url": "https://files.pythonhosted.org/packages/28/00/db89d339bc4ecdc8087fa7b8607ba22ffc27bf96286f340c9620bea428b3/filelock-4.2.1-py3-none-any.whl",
+      "size": 244553,
+      "upload_time": "2026-11-22T02:15:01",
+      "upload_time_iso_8601": "2026-11-22T02:15:01.667618Z",
+      "url": "https://files.pythonhosted.org/packages/68/66/870b527908a06c7ec0e91239bd2c4d0bb22921efd4f915428b4e47d461a6/filelock-4.3.0-py3-none-any.whl",
       "yanked": false,
       "yanked_reason": null
     },
@@ -87,21 +87,21 @@
       "comment_text": null,
       "core-metadata": false,
       "digests": {
-        "blake2b_256": "d598771d8ca889f220d7d7e352addf500666368f0fd081c6080a83767580c6e4",
-        "md5": "0bae131cb287639bbab88d659a1c5cf6",
-        "sha256": "c4c937ccac2a813cee448e662a56366cfb374c0f8702e75f295c412cc1c5d5a3"
+        "blake2b_256": "6cbfa895b0b8e83d0a64d134f658e393e83998abfc22bbb8b58181ce55268706",
+        "md5": "623ddacc29bdde3f02fa89678a99efd3",
+        "sha256": "143407310acf479e82d88068e3b9a6486f45fb410c0ed8729fe7359eaabeb6f1"
       },
       "downloads": -1,
-      "filename": "filelock-4.2.1.tar.gz",
+      "filename": "filelock-4.3.0.tar.gz",
       "has_sig": false,
-      "md5_digest": "0bae131cb287639bbab88d659a1c5cf6",
+      "md5_digest": "623ddacc29bdde3f02fa89678a99efd3",
       "packagetype": "sdist",
       "python_version": "source",
       "requires_python": ">=3.11",
-      "size": 650997,
-      "upload_time": "2026-10-17T16:48:14",
-      "upload_time_iso_8601": "2026-10-17T16:48:14.435351Z",
-      "url": "https://files.pythonhosted.org/packages/d5/98/771d8ca889f220d7d7e352addf500666368f0fd081c6080a83767580c6e4/filelock-4.2.1.tar.gz",
+      "size": 742199,
+      "upload_time": "2026-11-22T02:15:03",
+      "upload_time_iso_8601": "2026-11-22T02:15:03.187174Z",
+      "url": "https://files.pythonhosted.org/packages/6c/bf/a895b0b8e83d0a64d134f658e393e83998abfc22bbb8b58181ce55268706/filelock-4.3.0.tar.gz",
       "yanked": false,
       "yanked_reason": null
     }

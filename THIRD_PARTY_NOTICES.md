@@ -27,7 +27,7 @@ Statusは原文通知の保持状態（NOTICE RETAINED）を示し、ライセ�
 | cyclonedx-python-lib | 11.12.0 | development/build | Apache-2.0 | 4 | NOTICE RETAINED |
 | defusedxml | 0.7.1 | development/build | PSFL | 1 | NOTICE RETAINED |
 | fastapi | 0.141.1 | runtime | MIT | 1 | NOTICE RETAINED |
-| filelock | 4.2.1 | development/build | MIT | 1 | NOTICE RETAINED |
+| filelock | 4.3.0 | development/build | MIT | 1 | NOTICE RETAINED |
 | greenlet | 3.5.6 | runtime | MIT AND PSF-2.0 | 2 | NOTICE RETAINED |
 | h11 | 0.16.0 | runtime | MIT | 1 | NOTICE RETAINED |
 | httpcore | 1.0.9 | runtime | BSD-3-Clause | 1 | NOTICE RETAINED |
@@ -101,3 +101,5 @@ pathspec 1.1.1はMPL-2.0です。同版の公式sdistを `SOURCE_OBLIGATIONS/` �
 pip内urllib3更新は現在の同梱構成の通常・オフラインセットアップにも適用します。元wheelは変更せず、改変記録・原LICENSE・更新済みRECORDを派生wheelに保持します。元アーカイブの過去のadvisory評価は `security-embedded-vendors.json` に保持しています。今回の更新はGit履歴を変更しません。現在の起動準備で使う修正版と、旧コミットや初期アーカイブ内に残る旧版を区別し、現行環境の監査合格を旧版の安全性の保証とは扱いません。
 
 2026-10-28の更新では、両OSのcertifi・filelock・opentelemetry-api・setuptoolsを上表の版へ固定しました。公開wheelとsdistのSHA-256、原通知、setuptoolsの8実行ファイルと同版ソースの一致を確認しています。pipの内包certifiもオフライン準備中に2026.10.19へ更新し、CA束とLICENSEは原本を維持、リソース参照先だけを`pip._vendor.certifi`へ変更します。変更後の8ソースファイルは`SOURCE_OBLIGATIONS/patched-pip-certifi-source.tar.gz`、由来は`license-audit/vendored-certifi-source.json`に保持します。Python・ブラウザー・ネイティブホストの原本は変更していません。
+
+2026-12-10の更新では、既知脆弱性の解消のため、両OSのfilelockを4.3.0へ更新しました。公開wheelとsdistのSHA-256と原通知を確認しています。その他の同梱wheel・Python・SQLite・ブラウザー・ネイティブホストの原本は変更していません。
