@@ -2283,12 +2283,12 @@
     }
   },
   {
-    "Component ID": "pkg:pypi/filelock@4.2.1",
+    "Component ID": "pkg:pypi/filelock@4.3.0",
     "Component Name": "filelock",
     "Component Type": "Python wheel",
-    "Version": "4.2.1",
-    "Local Path": "vendor/windows-x64/ (wheels archive) / filelock-4.2.1-py3-none-any.whl",
-    "Original Source": "https://pypi.org/pypi/filelock/4.2.1/json",
+    "Version": "4.3.0",
+    "Local Path": "vendor/windows-x64/ (wheels archive) / filelock-4.3.0-py3-none-any.whl",
+    "Original Source": "https://pypi.org/pypi/filelock/4.3.0/json",
     "Original Repository": [
       "Documentation, https://py-filelock.readthedocs.io",
       "Homepage, https://github.com/tox-dev/py-filelock",
@@ -2312,11 +2312,11 @@
     "License Version": "see verbatim evidence",
     "License Evidence": [
       {
-        "path": "THIRD_PARTY_LICENSES/filelock-4.2.1/608c89d5060a-filelock-4.2.1.dist-info_licenses_LICENSE",
-        "original_path": "filelock-4.2.1.dist-info/licenses/LICENSE",
+        "path": "THIRD_PARTY_LICENSES/filelock-4.3.0/608c89d5060a-filelock-4.3.0.dist-info_licenses_LICENSE",
+        "original_path": "filelock-4.3.0.dist-info/licenses/LICENSE",
         "sha256": "608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48",
         "size": 1088,
-        "source": "filelock-4.2.1-py3-none-any.whl"
+        "source": "filelock-4.3.0-py3-none-any.whl"
       }
     ],
     "Usage": "development/build",
@@ -2333,11 +2333,11 @@
     "Required Attribution": "retain all evidence copyright/notice texts",
     "Required License Copy": [
       {
-        "path": "THIRD_PARTY_LICENSES/filelock-4.2.1/608c89d5060a-filelock-4.2.1.dist-info_licenses_LICENSE",
-        "original_path": "filelock-4.2.1.dist-info/licenses/LICENSE",
+        "path": "THIRD_PARTY_LICENSES/filelock-4.3.0/608c89d5060a-filelock-4.3.0.dist-info_licenses_LICENSE",
+        "original_path": "filelock-4.3.0.dist-info/licenses/LICENSE",
         "sha256": "608c89d5060ae9921adccf3236695bc654a9946e12323ef6c021dfa04e294d48",
         "size": 1088,
-        "source": "filelock-4.2.1-py3-none-any.whl"
+        "source": "filelock-4.3.0-py3-none-any.whl"
       }
     ],
     "Required NOTICE": "retain shipped NOTICE/sidecars without modification",
@@ -2348,7 +2348,7 @@
     "Trademark Restrictions": "no endorsement permission inferred; actual texts apply",
     "Additional Restrictions": "NOT VERIFIED for complete closure",
     "Verification Evidence": {
-      "url": "https://pypi.org/pypi/filelock/4.2.1/json",
+      "url": "https://pypi.org/pypi/filelock/4.3.0/json",
       "wheel_digest_verified": true
     },
     "Compliance Actions": "all discovered original notices now copied into distribution; certifi/packageurl sdist supplied",
@@ -2359,44 +2359,25 @@
       "nested": [],
       "source_markers": [
         {
-          "path": "filelock/_api.py",
+          "path": "filelock/_filesystem/_exchange.py",
           "markers": [
-            "github.com"
+            "source:"
           ]
         },
         {
-          "path": "filelock/_soft.py",
+          "path": "filelock/_soft/_read_write/_storage.py",
+          "markers": [
+            "source:"
+          ]
+        },
+        {
+          "path": "filelock/_soft/_strict/_lock.py",
           "markers": [
             "based on"
           ]
         },
         {
-          "path": "filelock/_strict.py",
-          "markers": [
-            "based on",
-            "source:"
-          ]
-        },
-        {
-          "path": "filelock/_util.py",
-          "markers": [
-            "source:"
-          ]
-        },
-        {
-          "path": "filelock/_soft_rw/_protocol.py",
-          "markers": [
-            "source:"
-          ]
-        },
-        {
-          "path": "filelock/_soft_rw/_storage.py",
-          "markers": [
-            "source:"
-          ]
-        },
-        {
-          "path": "filelock/_soft_rw/_sync.py",
+          "path": "filelock/_soft/_strict/_publication.py",
           "markers": [
             "source:"
           ]

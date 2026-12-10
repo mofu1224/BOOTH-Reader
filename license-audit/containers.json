@@ -28,18 +28,18 @@
   {
     "name": "wheels",
     "path": ".cache/vendor/wheels.zip",
-    "sha256": "6b06b0dcca470c6e2cdf05c38d8300bb9cdf0541b63063c29c656737e9b1e520",
-    "size": 72818174,
+    "sha256": "aaed5e88813af99ce2173b74dfbfa5eac3c3b66b72fc51640aab15f9aea49a84",
+    "size": 72900272,
     "parts": [
       {
-        "file": "wheels-6b06b0dcca470c6e-000.chunk",
-        "sha256": "d2c32f87a873855abf786556668f32f95f5f760b3cf6c9d239d48ac3812efaaf",
+        "file": "wheels-aaed5e88813af99c-000.chunk",
+        "sha256": "79aba5f7865510a0435d1ad786e7742be025f5670de4b6aba7cf1db2a8fc49ef",
         "size": 41943040
       },
       {
-        "file": "wheels-6b06b0dcca470c6e-001.chunk",
-        "sha256": "c11ff52e4a49d20fe4889f1284ee53265fa8c4015f55e8231e99bb22900836d2",
-        "size": 30875134
+        "file": "wheels-aaed5e88813af99c-001.chunk",
+        "sha256": "a0fa88fe83232219652500715b21b01d24be632c5511f074755965801d19e8c6",
+        "size": 30957232
       }
     ]
   },

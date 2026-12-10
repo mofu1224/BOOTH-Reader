@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "target": "macos-arm64",
-  "lock_sha256": "daeade609593a59850bf68a1b26ed2680c59a975245e16a037a83fab003a1b1e",
+  "lock_sha256": "b7abdbfdbacf0e18fc24ca1db6c3a220d750a22797f62f34b3c2bfd9ff6cfdd0",
   "assets": {
     "python": {
       "destination": ".cache/downloads/cpython-3.12.15+20261003-aarch64-apple-darwin-install_only.tar.gz",
@@ -17,18 +17,18 @@
     },
     "wheels": {
       "destination": ".cache/vendor/wheels.zip",
-      "sha256": "72256ae8afdc5e6cc2c1215e90395c94e77c999e9867a190701d096bb483b92c",
-      "size": 79430640,
+      "sha256": "f5f3acd0f250353aae8e9605ee414f57a7d040f0605c17f5374124d28877cc57",
+      "size": 79512738,
       "parts": [
         {
-          "file": "wheels-72256ae8afdc5e6c-000.chunk",
-          "sha256": "8044b6a1470ccb915fe1db11390c889d93a70579b660ce2d04f919bfbf695e2e",
+          "file": "wheels-f5f3acd0f250353a-000.chunk",
+          "sha256": "e7632ce3407b6229ced76c9696fc569ace1cd0d9d89b526309b7e6eb6172293f",
           "size": 41943040
         },
         {
-          "file": "wheels-72256ae8afdc5e6c-001.chunk",
-          "sha256": "0ae4814ca1a7857f1212737511558a8a4d1aa8e07e1f8b8d971ec35ad358c8ea",
-          "size": 37487600
+          "file": "wheels-f5f3acd0f250353a-001.chunk",
+          "sha256": "ee1cf11d305fb4388c989418fea820df3fa8ab288819919a354b9480f2a1f083",
+          "size": 37569698
         }
       ]
     },

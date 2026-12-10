@@ -3160,12 +3160,12 @@
     },
     {
       "name": "filelock",
-      "version": "4.2.1",
-      "wheel": "filelock-4.2.1-py3-none-any.whl",
-      "sha256": "7be2662e9e826b9bba28afc0f843a123280d799a2ea44bb5d35ccec67905ae44",
+      "version": "4.3.0",
+      "wheel": "filelock-4.3.0-py3-none-any.whl",
+      "sha256": "f933f39f7e01249a4a49b9abab30edc6d4b874624c3de5dd0b0d137aa8adb979",
       "upstream_license": "MIT",
       "notices": [
-        "filelock-4.2.1.dist-info/licenses/LICENSE"
+        "filelock-4.3.0.dist-info/licenses/LICENSE"
       ],
       "native_files": [],
       "source_path": null,
