@@ -32,6 +32,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
@@ -148,12 +149,12 @@ def _classify(returncode: int, stdout: str, stderr: str) -> CliBridgeError:
     last_err = err.strip().splitlines()[-1].strip() if err.strip() else ""
     last_out = stdout.strip().splitlines()[-1].strip() if stdout.strip() else ""
     if returncode == 3 or "BOOTH_LAYOUT_CHANGED" in (err + stdout):
-        raise CliLayoutChangedError(
+        return CliLayoutChangedError(
             last_err or "BOOTH_LAYOUT_CHANGED", returncode=3, stderr=err[-2000:]
         )
     if "auth login" in err or "BOOTH_AUTH_REQUIRED" in err:
-        raise CliAuthError(last_err or "Login required", returncode=returncode, stderr=err[-2000:])
-    raise CliBridgeError(
+        return CliAuthError(last_err or "Login required", returncode=returncode, stderr=err[-2000:])
+    return CliBridgeError(
         last_err or last_out or f"CLI failed (exit={returncode})",
         returncode=returncode,
         stderr=err[-2000:],
@@ -178,8 +179,6 @@ def run_cli_once(
     The argv list is passed as an argument vector with no shell, so a value
     containing shell metacharacters cannot be interpreted as a command.
     """
-    import time
-
     cli = resolve_cli(cli_path)
     py = resolve_python(python_exe)
     cmd = [py, str(cli), "--db", str(db_path), *argv]
@@ -215,7 +214,7 @@ def run_cli_once(
                 stderr=proc.stderr[-2000:],
             ) from e
     if proc.returncode != 0:
-        _classify(proc.returncode, proc.stdout, proc.stderr)
+        raise _classify(proc.returncode, proc.stdout, proc.stderr)
     return CliResult(proc.returncode, proc.stdout, proc.stderr, data, elapsed)
 
 
@@ -283,6 +282,11 @@ class CliWorker:
                     with contextlib.suppress(OSError, ValueError):
                         pipe.close()
 
+    def _discard(self) -> None:
+        """Drop a worker whose request/response stream can no longer be trusted."""
+        self.restarts += 1
+        self._stop()
+
     def close(self) -> None:
         with self._lock:
             self._stop()
@@ -292,8 +296,6 @@ class CliWorker:
 
     # -- request/response --------------------------------------------------
     def call(self, argv: list[str], timeout: int = 60) -> CliResult:
-        import time
-
         with _request_lock(self._lock, timeout):
             if not self.alive():
                 self._stop()
@@ -311,8 +313,7 @@ class CliWorker:
                 self._proc.stdin.write(json.dumps(request) + "\n")
                 self._proc.stdin.flush()
             except (OSError, ValueError) as e:
-                self.restarts += 1
-                self._stop()
+                self._discard()
                 raise WorkerTransportError(
                     f"Cannot send to CLI worker ({type(e).__name__})", returncode=125
                 ) from e
@@ -321,8 +322,7 @@ class CliWorker:
             if line is None:
                 # A worker wedged in a long operation cannot be interrupted
                 # in-process, so the only safe recovery is to replace it.
-                self.restarts += 1
-                self._stop()
+                self._discard()
                 raise WorkerTransportError(
                     f"CLI worker did not respond ({timeout}s)", returncode=124
                 )
@@ -337,15 +337,14 @@ class CliWorker:
                     raise ValueError("response id/shape mismatch")
                 returncode = int(response.get("returncode", 1))
             except (ValueError, TypeError) as e:
-                self.restarts += 1
-                self._stop()
+                self._discard()
                 raise WorkerTransportError("Cannot parse worker response", returncode=125) from e
 
             stdout = str(response.get("stdout") or "")
             stderr = str(response.get("stderr") or "")
             if not response.get("ok"):
                 if stderr:
-                    _classify(returncode, stdout, stderr)
+                    raise _classify(returncode, stdout, stderr)
                 raise CliBridgeError(
                     str(response.get("error") or f"CLI failed (exit={returncode})"),
                     returncode=returncode,
@@ -516,17 +515,21 @@ def update_purchases(bridge: Bridge) -> dict[str, Any]:
     }
 
 
+def _run_action(bridge: Bridge, argv: list[str]) -> dict[str, Any]:
+    """Run a write command that answers in plain text."""
+    result = bridge.run(argv, timeout=30)
+    return {"ok": True, "message": result.stdout.strip()[-500:]}
+
+
 def lists_create(bridge: Bridge, name: str) -> dict[str, Any]:
     safe = sanitize_list_name(name)
-    res = bridge.run(["lists", "create", "--name", safe], timeout=30)
-    return {"ok": True, "message": res.stdout.strip()[-500:]}
+    return _run_action(bridge, ["lists", "create", "--name", safe])
 
 
 def lists_add(bridge: Bridge, list_name: str, item_id: str) -> dict[str, Any]:
     safe_list = sanitize_list_name(list_name)
     safe_item = sanitize_item_id(item_id)
-    res = bridge.run(["lists", "add", "--list", safe_list, "--item-id", safe_item], timeout=30)
-    return {"ok": True, "message": res.stdout.strip()[-500:]}
+    return _run_action(bridge, ["lists", "add", "--list", safe_list, "--item-id", safe_item])
 
 
 def lists_add_url(bridge: Bridge, list_name: str, url: str) -> dict[str, Any]:
@@ -541,14 +544,12 @@ def lists_add_url(bridge: Bridge, list_name: str, url: str) -> dict[str, Any]:
 def lists_remove(bridge: Bridge, list_name: str, item_id: str) -> dict[str, Any]:
     safe_list = sanitize_list_name(list_name)
     safe_item = sanitize_item_id(item_id)
-    res = bridge.run(["lists", "remove", "--list", safe_list, "--item-id", safe_item], timeout=30)
-    return {"ok": True, "message": res.stdout.strip()[-500:]}
+    return _run_action(bridge, ["lists", "remove", "--list", safe_list, "--item-id", safe_item])
 
 
 def lists_delete(bridge: Bridge, name: str) -> dict[str, Any]:
     safe = sanitize_list_name(name)
-    res = bridge.run(["lists", "delete", "--name", safe], timeout=30)
-    return {"ok": True, "message": res.stdout.strip()[-500:]}
+    return _run_action(bridge, ["lists", "delete", "--name", safe])
 
 
 def items_delete(bridge: Bridge, item_id: str) -> dict[str, Any]:

@@ -1,6 +1,6 @@
-# 両OSクローン配布のライセンス判定（2026-10-06・1.2.0更新 2026-11-03）
+# 両OSクローン配布のライセンス判定（2026-10-06・1.3.0更新 2026-12-31）
 
-対象はBOOTH-Reader 1.2.0のWindows x64・Apple Silicon Mac構成です。配布方式は、Git候補のソース・vendor・原文通知・対応ソースを含むクローンです。利用中のDB・Cookie・購入物・プロフィール・検証用キャッシュは含めません。
+対象はBOOTH-Reader 1.3.0のWindows x64・Apple Silicon Mac構成です。配布方式は、Git候補のソース・vendor・原文通知・対応ソースを含むクローンです。利用中のDB・Cookie・購入物・プロフィール・検証用キャッシュは含めません。
 
 ## 阻害要因の解消
 
@@ -22,6 +22,10 @@ Appleの一次資料では、[WKWebsiteDataStore.nonPersistent](https://develope
 Mac CPythonの複合ライブラリは、full版metadataに記録された0BSD/Apache/BSD/MIT/OpenSSL/TCL/X11/Zlib/bzip2の原文条件を保持します。OSの`libSystem`等はApple提供物として使用するだけで再配布しません。pipのurllib3修正はMIT原文・変更記録を保持し、元のMPLファイルは実ソースを提供します。
 
 高度なUI試験のため保守者・CIが個人利用として取得するChromeは、無配布の`.cache/ui-test-driver`に限定します。配布payloadの検査は生成環境を対象に混ぜず、Git候補とvendorアーカイブから列挙します。
+
+## 2026-12-31の1.3.0更新
+
+1.2.0以降に、両OSの固定wheelのうちsoupsieveを4.1.2、opentelemetry-apiを1.45.2、filelockを4.3.0へ更新済みです。それぞれの原通知は`THIRD_PARTY_LICENSES/`に保持しています。1.3.0の公開に伴う変更はアプリ本体のPythonコード・テスト・文書のみで、第三者コード・バイナリ・外部サービスは追加していません。CPython・SQLite・WebView2・Mac WebKitホストの構成も変更していません。候補全体の入力hashは`release-gate.json`で再固定します。
 
 ## 2026-11-03の1.2.0更新
 

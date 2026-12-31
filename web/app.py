@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import builtins
+import functools
 import json
 import logging
 import tempfile
 import threading
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable, Generator
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, ParamSpec
 
 from fastapi import BackgroundTasks, FastAPI, Query
 from fastapi.exceptions import RequestValidationError
@@ -23,6 +24,8 @@ from redaction import redact
 
 from . import cli_bridge as bridge
 from .ui import render_index
+
+P = ParamSpec("P")
 
 log = logging.getLogger("booth_reader.web")
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -60,8 +63,18 @@ class ThemeReq(BaseModel):
     theme: Literal["light", "dark"]
 
 
+class BusyError(Exception):
+    """A conflicting background operation holds the lock this request needs."""
+
+    def __init__(self, message: str, code: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 def _err_payload(exc: Exception) -> tuple[int, dict[str, Any]]:
     safe = redact(str(exc))
+    if isinstance(exc, BusyError):
+        return 409, {"ok": False, "error": safe, "code": exc.code}
     if isinstance(exc, bridge.CliAuthError):
         return 401, {
             "ok": False,
@@ -77,11 +90,10 @@ def _err_payload(exc: Exception) -> tuple[int, dict[str, Any]]:
             "hint": "BOOTH's page layout may have changed. Update BOOTH-Reader.",
         }
     if isinstance(exc, bridge.CliBridgeError):
-        if exc.returncode == 124:
-            return 504, {"ok": False, "error": safe, "code": "TIMEOUT"}
-        if exc.returncode == 2:
-            return 400, {"ok": False, "error": safe, "code": "BAD_REQUEST"}
-        return 500, {"ok": False, "error": safe, "code": "OPERATION_FAILED"}
+        status, code = {124: (504, "TIMEOUT"), 2: (400, "BAD_REQUEST")}.get(
+            exc.returncode, (500, "OPERATION_FAILED")
+        )
+        return status, {"ok": False, "error": safe, "code": code}
     log.error("unhandled web error: %s", type(exc).__name__)
     return 500, {
         "ok": False,
@@ -93,6 +105,38 @@ def _err_payload(exc: Exception) -> tuple[int, dict[str, Any]]:
 def _error(exc: Exception) -> JSONResponse:
     code, body = _err_payload(exc)
     return JSONResponse(body, status_code=code)
+
+
+def _guarded(endpoint: Callable[P, Any]) -> Callable[P, Any]:
+    """Report every endpoint failure in the API's JSON error shape."""
+
+    @functools.wraps(endpoint)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> Any:
+        try:
+            return endpoint(*args, **kwargs)
+        except Exception as e:  # noqa: BLE001
+            return _error(e)
+
+    return wrapper
+
+
+def _acquire(lock: threading.Lock, message: str, code: str) -> None:
+    """Take ``lock`` or fail at once: a second click must not queue a second job."""
+    if not lock.acquire(blocking=False):
+        raise BusyError(message, code)
+
+
+@contextmanager
+def _exclusive(lock: threading.Lock, message: str, code: str) -> Generator[None, None, None]:
+    _acquire(lock, message, code)
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+SYNC_BUSY = ("Sync is in progress", "SYNC_BUSY")
+DOWNLOAD_BUSY = ("Download is in progress", "DOWNLOAD_BUSY")
 
 
 class OriginGuard:
@@ -227,138 +271,95 @@ def create_app(
         return "\n\n".join(path.read_text(encoding="utf-8") for path in documents)
 
     @app.get("/library")
+    @_guarded
     def get_library() -> Any:
-        try:
-            return bridge.get_library(link)
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
+        return bridge.get_library(link)
 
     @app.get("/purchases")
+    @_guarded
     def get_purchases(limit: int = Query(200, ge=1, le=1000)) -> Any:
-        try:
-            data = bridge.get_purchases(link, limit=limit)
-            data["downloads"] = bridge.get_downloads(link, limit=200).get("downloads", [])
-            return data
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
+        data = bridge.get_purchases(link, limit=limit)
+        data["downloads"] = bridge.get_downloads(link, limit=200).get("downloads", [])
+        return data
 
     @app.get("/unclassified")
+    @_guarded
     def get_unclassified(
         sort: str = Query("newest"), limit: int = Query(200, ge=1, le=1000)
     ) -> Any:
-        try:
-            return bridge.get_unclassified(link, sort=sort, limit=limit)
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
+        return bridge.get_unclassified(link, sort=sort, limit=limit)
 
     @app.get("/downloads")
+    @_guarded
     def get_downloads(limit: int = Query(200, ge=1, le=1000), status: str | None = None) -> Any:
-        try:
-            return bridge.get_downloads(link, limit=limit, status=status)
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
+        return bridge.get_downloads(link, limit=limit, status=status)
 
     @app.get("/lists")
+    @_guarded
     def get_lists() -> Any:
-        try:
-            return bridge.get_lists(link)
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
+        return bridge.get_lists(link)
 
     @app.get("/auth/status")
+    @_guarded
     def get_auth_status() -> Any:
-        try:
-            return bridge.get_auth_status(link)
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
+        return bridge.get_auth_status(link)
 
     @app.post("/auth/import")
+    @_guarded
     def post_auth_import(req: CookieReq) -> Any:
-        if not sync_lock.acquire(blocking=False):
-            return JSONResponse(
-                {"ok": False, "error": "Sync is in progress", "code": "SYNC_BUSY"}, status_code=409
-            )
-        try:
+        with _exclusive(sync_lock, *SYNC_BUSY):
             return bridge.import_cookies(link, req.content)
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
-        finally:
-            sync_lock.release()
+
+    def _reorder(argv: list[str], ids: list[Any]) -> Any:
+        """Send the ids over stdin: a large library exceeds the argv limit."""
+        return bridge.run_cli_once(
+            argv, db, cli_path, python_exe, timeout=30, stdin_text=json.dumps(ids)
+        ).data
 
     @app.post("/lists")
+    @_guarded
     def post_lists(req: ListsReq) -> Any:  # noqa: PLR0911 - one branch per list action
-        try:
-            operations = {"create": bridge.lists_create, "delete": bridge.lists_delete}
-            member_operations = {"add": bridge.lists_add, "remove": bridge.lists_remove}
-            if req.action == "reorder-lists":
-                return bridge.run_cli_once(
-                    ["lists", "reorder-lists", "--lists", "-", "--json"],
-                    db,
-                    cli_path,
-                    python_exe,
-                    timeout=30,
-                    stdin_text=json.dumps(req.list_ids),
-                ).data
-            if req.action == "add-url" and req.list and req.url:
-                return bridge.lists_add_url(link, req.list, req.url)
-            if req.action == "delete-item" and req.item_id:
-                return bridge.items_delete(link, req.item_id)
-            if req.action in operations and req.name:
-                return operations[req.action](link, req.name)
-            if req.action in member_operations and req.list and req.item_id:
-                return member_operations[req.action](link, req.list, req.item_id)
-            if req.action in {"sort", "reorder"} and req.list:
-                key = bridge.sanitize_list_name(req.list)
-                argv = ["lists", req.action, "--list", key, "--json"]
-                if req.action == "sort":
-                    argv += ["--sort", req.sort]
-                    result = link.run(argv, timeout=30)
-                else:
-                    ids = [bridge.sanitize_item_id(i) for i in req.item_ids]
-                    argv += ["--items", "-"]
-                    result = bridge.run_cli_once(
-                        argv, db, cli_path, python_exe, timeout=30, stdin_text=json.dumps(ids)
-                    )
-                return result.data
-            return JSONResponse(
-                {
-                    "ok": False,
-                    "error": "Specify list name, product and action",
-                    "code": "BAD_REQUEST",
-                },
-                status_code=400,
-            )
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
+        operations = {"create": bridge.lists_create, "delete": bridge.lists_delete}
+        member_operations = {"add": bridge.lists_add, "remove": bridge.lists_remove}
+        if req.action == "reorder-lists":
+            return _reorder(["lists", "reorder-lists", "--lists", "-", "--json"], req.list_ids)
+        if req.action == "add-url" and req.list and req.url:
+            return bridge.lists_add_url(link, req.list, req.url)
+        if req.action == "delete-item" and req.item_id:
+            return bridge.items_delete(link, req.item_id)
+        if req.action in operations and req.name:
+            return operations[req.action](link, req.name)
+        if req.action in member_operations and req.list and req.item_id:
+            return member_operations[req.action](link, req.list, req.item_id)
+        if req.action in {"sort", "reorder"} and req.list:
+            key = bridge.sanitize_list_name(req.list)
+            argv = ["lists", req.action, "--list", key, "--json"]
+            if req.action == "sort":
+                return link.run([*argv, "--sort", req.sort], timeout=30).data
+            ids = [bridge.sanitize_item_id(i) for i in req.item_ids]
+            return _reorder([*argv, "--items", "-"], ids)
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "Specify list name, product and action",
+                "code": "BAD_REQUEST",
+            },
+            status_code=400,
+        )
 
     @app.post("/purchases/update")
+    @_guarded
     def post_purchases_update() -> Any:
-        if not sync_lock.acquire(blocking=False):
-            return JSONResponse(
-                {"ok": False, "error": "Sync is in progress", "code": "SYNC_BUSY"}, status_code=409
-            )
-        try:
+        with _exclusive(sync_lock, *SYNC_BUSY):
             return {"ok": True, **bridge.update_purchases(link)}
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
-        finally:
-            sync_lock.release()
 
     @app.post("/downloads/cleanup")
+    @_guarded
     def post_downloads_cleanup() -> Any:
-        if not job_lock.acquire(blocking=False):
-            return JSONResponse(
-                {"ok": False, "error": "Download is in progress", "code": "DOWNLOAD_BUSY"},
-                status_code=409,
-            )
-        try:
+        with _exclusive(job_lock, *DOWNLOAD_BUSY):
             return link.run_blocking(
                 ["downloads", "cleanup", "--output-dir", root, "--json"], timeout=60
             ).data
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
-        finally:
-            job_lock.release()
 
     def _run_download(item_id: str | None, all_items: bool, concurrent: int) -> None:
         try:
@@ -376,17 +377,12 @@ def create_app(
             job_lock.release()
 
     @app.post("/download")
+    @_guarded
     def post_download(req: DownloadReq, bg: BackgroundTasks) -> Any:
-        try:
-            bridge.download_argv(item_id=req.item_id, all=req.all, concurrent=req.concurrent)
-            bridge.get_auth_status(link)
-        except Exception as e:  # noqa: BLE001
-            return _error(e)
-        if not job_lock.acquire(blocking=False):
-            return JSONResponse(
-                {"ok": False, "error": "Download is in progress", "code": "DOWNLOAD_BUSY"},
-                status_code=409,
-            )
+        bridge.download_argv(item_id=req.item_id, all=req.all, concurrent=req.concurrent)
+        bridge.get_auth_status(link)
+        # Released by _run_download, which outlives this request.
+        _acquire(job_lock, *DOWNLOAD_BUSY)
         download_state.update(running=True, ok=None, error="")
         bg.add_task(_run_download, req.item_id, req.all, req.concurrent)
         return (

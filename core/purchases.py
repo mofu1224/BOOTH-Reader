@@ -30,9 +30,9 @@ from .errors import (
     BoothLayoutChangedError,
     BoothLimitExceededError,
     BoothNetworkError,
-    BoothPrerequisiteError,
 )
 from .logging_setup import get_logger
+from .markup import html_parser, node_attr, node_text, parse_document
 
 log = get_logger(__name__)
 
@@ -49,6 +49,7 @@ ORDERS_URL = "https://accounts.booth.pm/orders"
 
 TIMEOUT = 30
 MAX_ROWS = 20_000
+MAX_LIBRARY_PAGES = 200
 MAX_ORDER_PAGES = 200
 MAX_ORDER_DETAILS = 500
 CONTAINER_WALK = 4
@@ -67,17 +68,6 @@ EMPTY_LIBRARY_MARKERS = (
 )
 
 
-def _looks_logged_out(url: str) -> bool:
-    lowered = (url or "").lower()
-    if "login" in lowered:
-        return True
-    try:
-        host = urlsplit(lowered).hostname
-    except ValueError:
-        return False
-    return host == "accounts.pixiv.net"
-
-
 def fetch_library_html(
     cookies: list[dict[str, Any]] | None = None,
     cookie_path: str | Path | None = None,
@@ -89,29 +79,9 @@ def fetch_library_html(
     log.info("library fetch cookies count=%d", len(cookies or []))
     response = net.request(LIBRARY_URL, cookies=cookies, timeout=timeout)
     final = str(response.url)
-    if response.status_code in (401, 403) or _looks_logged_out(final):
+    if response.status_code in (401, 403) or net.looks_logged_out(final):
         raise BoothAuthError("Failed to fetch purchases.")
     return response.text, final
-
-
-def _text(el: Any) -> str:
-    return el.get_text(" ", strip=True) if el is not None else ""
-
-
-def _attr(el: Any, name: str) -> str:
-    """Read a BeautifulSoup attribute as ``str``.
-
-    ``bs4`` returns a list for multi-valued attributes (e.g. ``class``) and
-    ``None`` when absent, so every read has to be coerced.
-    """
-    if el is None:
-        return ""
-    value = el.get(name)
-    if value is None:
-        return ""
-    if isinstance(value, (list, tuple)):
-        return " ".join(str(part) for part in cast("Iterable[Any]", value))
-    return str(value)
 
 
 def _row_container(anchor: Any, order_id: str) -> tuple[Any, list[Any]]:
@@ -122,29 +92,28 @@ def _row_container(anchor: Any, order_id: str) -> tuple[Any, list[Any]]:
         if node is None or not _is_row_sized(node):
             break
         links = node.find_all("a", href=True)
-        orders = {m.group(1) for a in links if (m := ORDER_HREF_RE.search(_attr(a, "href")))}
+        orders = {m.group(1) for a in links if (m := ORDER_HREF_RE.search(node_attr(a, "href")))}
         if orders != {order_id}:
             break
         fallback = node
-        products = [a for a in links if ITEM_LINK_RE.search(_attr(a, "href"))]
+        products = [a for a in links if ITEM_LINK_RE.search(node_attr(a, "href"))]
         if products:
             return node, products
         node = node.parent
     return fallback, []
 
 
+def _linked_product_id(href: str) -> str:
+    """Product ID of an absolute BOOTH product link, or ``""`` for any other link."""
+    match = PRODUCT_HREF_RE.search(href)
+    return match.group(1) if match and net.is_booth_host(urlsplit(href).hostname) else ""
+
+
 def _item_id_for(links: list[Any], order_id: str) -> str:
     """Use only a unique product link in the order's own bounded row."""
-    if links:
-        products: set[str] = set()
-        for link in links:
-            href = _attr(link, "href")
-            host = (urlsplit(href).hostname or "").lower()
-            scoped = PRODUCT_HREF_RE.search(href)
-            if scoped and (host == "booth.pm" or host.endswith(".booth.pm")):
-                products.add(scoped.group(1))
-        if len(products) == 1:
-            return products.pop()
+    products = {_linked_product_id(node_attr(link, "href")) for link in links} - {""}
+    if len(products) == 1:
+        return products.pop()
     log.warning(
         "order %s: no product link, using provisional ID order_%s; possible layout change",
         order_id,
@@ -171,15 +140,18 @@ def _is_row_sized(node: Any) -> bool:
     return True
 
 
+def _image_url(img: Any, base_url: str) -> str:
+    """Absolute thumbnail URL, preferring the lazy-loading attributes."""
+    source = node_attr(img, "data-src") or node_attr(img, "data-original") or node_attr(img, "src")
+    return urljoin(base_url, source) if source else ""
+
+
 def _row_metadata(container: Any) -> tuple[str, str, str]:
     """Best-effort shop / thumbnail / price for one row."""
     if container is None:
         return "", "", ""
-    shop = _text(container.find(class_=SHOP_CLASS_RE))
-    img = container.find("img")
-    thumb = _attr(img, "data-src") or _attr(img, "data-original") or _attr(img, "src")
-    if thumb:
-        thumb = urljoin(LIBRARY_URL, thumb)
+    shop = node_text(container.find(class_=SHOP_CLASS_RE))
+    thumb = _image_url(container.find("img"), LIBRARY_URL)
     match = PRICE_RE.search(container.get_text(" ", strip=True))
     price = match.group(0) if match else ""
     return shop, thumb, price
@@ -187,9 +159,8 @@ def _row_metadata(container: Any) -> tuple[str, str, str]:
 
 def _library_product_id(href: str) -> str:
     parts = urlsplit(urljoin("https://booth.pm", href))
-    host = (parts.hostname or "").lower()
     match = re.fullmatch(r"/(?:[a-z]{2}/)?items/(\d+)/?", parts.path)
-    return match.group(1) if match and (host == "booth.pm" or host.endswith(".booth.pm")) else ""
+    return match.group(1) if match and net.is_booth_host(parts.hostname) else ""
 
 
 def library_card(thumbnail: Any) -> tuple[Any, str]:
@@ -200,9 +171,9 @@ def library_card(thumbnail: Any) -> tuple[Any, str]:
             break
         if len(node.select("img.l-library-item-thumbnail")) != 1:
             break
-        ids = {_library_product_id(_attr(a, "href")) for a in node.select("a[href]")}
+        ids = {_library_product_id(node_attr(a, "href")) for a in node.select("a[href]")}
         if node.name == "a":
-            ids.add(_library_product_id(_attr(node, "href")))
+            ids.add(_library_product_id(node_attr(node, "href")))
         ids.discard("")
         if len(ids) != 1:
             break
@@ -226,9 +197,9 @@ def _parse_current_library(thumbnails: list[Any], base_url: str) -> list[dict[st
         anchors = card.select("a[href]")
         title = next(
             (
-                _text(a)
+                node_text(a)
                 for a in anchors
-                if _library_product_id(_attr(a, "href")) == item_id and _text(a)
+                if _library_product_id(node_attr(a, "href")) == item_id and node_text(a)
             ),
             "",
         )
@@ -236,15 +207,10 @@ def _parse_current_library(thumbnails: list[Any], base_url: str) -> list[dict[st
             raise BoothLayoutChangedError("Product card has no title.")
         shop = ""
         for anchor in anchors:
-            shop_url = urlsplit(urljoin(source, _attr(anchor, "href")))
+            shop_url = urlsplit(urljoin(source, node_attr(anchor, "href")))
             if (shop_url.hostname or "").endswith(".booth.pm") and shop_url.path in ("", "/"):
-                shop = _text(anchor)
+                shop = node_text(anchor)
                 break
-        image = (
-            _attr(thumbnail, "data-src")
-            or _attr(thumbnail, "data-original")
-            or _attr(thumbnail, "src")
-        )
         date_node = card.find("time")
         rows.append(
             {
@@ -254,10 +220,10 @@ def _parse_current_library(thumbnails: list[Any], base_url: str) -> list[dict[st
                 # Resolve downloads from the purchased card, never its public product page.
                 "url": f"{source}#item-{item_id}",
                 "shop": shop,
-                "thumbnail": urljoin(source, image) if image else "",
+                "thumbnail": _image_url(thumbnail, source),
                 "category": "",
                 "published_at": "",
-                "purchase_date": _attr(date_node, "datetime") or _text(date_node),
+                "purchase_date": node_attr(date_node, "datetime") or node_text(date_node),
                 "price": "",
             }
         )
@@ -273,23 +239,8 @@ def parse_library_html(html: str, base_url: str = LIBRARY_URL) -> list[dict[str,
     return _parse_library_document(_library_document(html), html, base_url)
 
 
-def _html_parser() -> Any:
-    try:
-        from bs4 import BeautifulSoup
-    except ImportError as e:
-        raise BoothPrerequisiteError(
-            "beautifulsoup4 (HTML parser)",
-            "Run `start.bat --repair` to restore bundled dependencies.",
-        ) from e
-    return BeautifulSoup
-
-
 def _library_document(html: str) -> Any:
-    parser = _html_parser()
-    if not html or not html.strip():
-        raise BoothLayoutChangedError("Empty purchases HTML.")
-
-    return parser(html, "html.parser")
+    return parse_document(html, "Empty purchases HTML.")
 
 
 def _parse_library_document(soup: Any, html: str, base_url: str) -> list[dict[str, Any]]:
@@ -318,7 +269,7 @@ def _parse_library_document(soup: Any, html: str, base_url: str) -> list[dict[st
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
     for anchor in anchors:
-        href = _attr(anchor, "href")
+        href = node_attr(anchor, "href")
         if not href:
             continue
         order_match = ORDER_HREF_RE.search(href)
@@ -331,12 +282,12 @@ def _parse_library_document(soup: Any, html: str, base_url: str) -> list[dict[st
         if len(rows) >= MAX_ROWS:
             raise BoothLimitExceededError(f"Purchase count exceeds {MAX_ROWS}. Database unchanged.")
 
-        title = _text(anchor) or _attr(anchor, "title")
+        title = node_text(anchor) or node_attr(anchor, "title")
         container, product_links = _row_container(anchor, order_id)
         shop, thumb, price = _row_metadata(container)
         item_id = _item_id_for(product_links, order_id)
         date_node = container.find("time") if container is not None else None
-        purchase_date = _attr(date_node, "datetime") or _text(date_node)
+        purchase_date = node_attr(date_node, "datetime") or node_text(date_node)
 
         rows.append(
             {
@@ -357,6 +308,22 @@ def _parse_library_document(soup: Any, html: str, base_url: str) -> list[dict[st
         raise BoothLayoutChangedError("Could not parse valid orders from order links.")
     log.info("parsed library rows=%d", len(rows))
     return rows
+
+
+def _next_page_url(soup: Any, base_url: str, path: str, error: str) -> str | None:
+    """Follow ``rel=next`` only while it stays on the same BOOTH listing."""
+    next_link = soup.select_one('a[rel~="next"]')
+    if next_link is None:
+        return None
+    next_url = urljoin(base_url, node_attr(next_link, "href"))
+    parts = urlsplit(next_url)
+    if (
+        parts.scheme != "https"
+        or parts.hostname != "accounts.booth.pm"
+        or parts.path.rstrip("/") != path
+    ):
+        raise BoothLayoutChangedError(error)
+    return next_url
 
 
 def fetch_order_ids(
@@ -380,27 +347,19 @@ def fetch_order_ids(
         visited.add(url)
         response = net.request(url, cookies=cookies, timeout=timeout)
         final = str(response.url)
-        if _looks_logged_out(final):
+        if net.looks_logged_out(final):
             raise BoothAuthError("Failed to fetch purchase history.")
         soup = _library_document(response.text)
         for anchor in soup.select('a[href*="/orders/"]'):
-            match = ORDER_HREF_RE.search(_attr(anchor, "href"))
+            match = ORDER_HREF_RE.search(node_attr(anchor, "href"))
             if match and match.group(1) not in seen_ids:
                 seen_ids.add(match.group(1))
                 ids.append(match.group(1))
         if len(ids) > MAX_ROWS:
             raise BoothLimitExceededError(f"Order count exceeds {MAX_ROWS}.")
-        next_link = soup.select_one('a[rel~="next"]')
-        if next_link is None:
+        next_url = _next_page_url(soup, final, "/orders", "Invalid order pagination link.")
+        if next_url is None:
             return ids
-        next_url = urljoin(final, _attr(next_link, "href"))
-        parts = urlsplit(next_url)
-        if (
-            parts.scheme != "https"
-            or parts.hostname != "accounts.booth.pm"
-            or parts.path.rstrip("/") != "/orders"
-        ):
-            raise BoothLayoutChangedError("Invalid order pagination link.")
         url = next_url
     raise BoothLimitExceededError(f"Order pages exceed {MAX_ORDER_PAGES}.")
 
@@ -420,18 +379,12 @@ def parse_order_page(html: str, order_id: str = "") -> tuple[str, list[str]]:
         raise BoothLayoutChangedError(f"Invalid order date (order={order_id or '?'}).") from e
 
     containers = soup.select(".l-order-detail-by-shop") or [soup]
-    item_ids: list[str] = []
-    seen: set[str] = set()
-    for container in containers:
-        for anchor in container.select('a[href*="/items/"]'):
-            href = _attr(anchor, "href")
-            host = (urlsplit(href).hostname or "").lower()
-            scoped = PRODUCT_HREF_RE.search(href)
-            if scoped and (host == "booth.pm" or host.endswith(".booth.pm")):
-                item_id = scoped.group(1)
-                if item_id not in seen:
-                    seen.add(item_id)
-                    item_ids.append(item_id)
+    linked = (
+        _linked_product_id(node_attr(anchor, "href"))
+        for container in containers
+        for anchor in container.select('a[href*="/items/"]')
+    )
+    item_ids = [item_id for item_id in dict.fromkeys(linked) if item_id]
     if not item_ids:
         raise BoothLayoutChangedError(f"Order items missing (order={order_id or '?'}).")
     return purchased_at, item_ids
@@ -450,7 +403,7 @@ def fetch_order_detail(
         cookies = load_cookies()
     response = net.request(f"{ORDERS_URL}/{value}", cookies=cookies, timeout=timeout)
     final = str(response.url)
-    if _looks_logged_out(final):
+    if net.looks_logged_out(final):
         raise BoothAuthError("Session expired while reading purchase history.")
     return parse_order_page(response.text, value)
 
@@ -633,44 +586,40 @@ def export_csv(rows: list[dict[str, Any]], path: str | Path) -> Path:
     return target
 
 
-def update_from_network(db_path: str | Path, cookie_path: str | Path | None = None) -> int:
-    """Fetch, parse and store the purchase list. Returns the number of rows."""
-    from .db import get_connection
-
-    _html_parser()
-    cookies = load_cookies(cookie_path)
+def _fetch_library_rows(cookies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Read every library page and return the rows, first occurrence winning."""
     html, final = fetch_library_html(cookies=cookies)
     rows_by_order: dict[str, dict[str, Any]] = {}
     visited = {final}
-    for _ in range(200):
+    page_error = "Invalid or cyclic purchase pagination link."
+    for _ in range(MAX_LIBRARY_PAGES):
         soup = _library_document(html)
         for row in _parse_library_document(soup, html, final):
             rows_by_order.setdefault(row["order_id"], row)
         if len(rows_by_order) > MAX_ROWS:
             raise BoothLimitExceededError(f"Purchase count exceeds {MAX_ROWS}. Database unchanged.")
-        next_link = soup.select_one('a[rel~="next"]')
-        if next_link is None:
-            break
-        next_url = urljoin(final, _attr(next_link, "href"))
-        parts = urlsplit(next_url)
-        if (
-            parts.scheme != "https"
-            or parts.hostname != "accounts.booth.pm"
-            or parts.path.rstrip("/") != "/library"
-            or next_url in visited
-        ):
-            raise BoothLayoutChangedError("Invalid or cyclic purchase pagination link.")
+        next_url = _next_page_url(soup, final, "/library", page_error)
+        if next_url is None:
+            return list(rows_by_order.values())
+        if next_url in visited:
+            raise BoothLayoutChangedError(page_error)
         visited.add(next_url)
         response = net.request(next_url, cookies=cookies)
         final = str(response.url)
-        if _looks_logged_out(final):
+        if net.looks_logged_out(final):
             raise BoothAuthError("Session expired during purchase pagination.")
         html = response.text
-    else:
-        raise BoothLimitExceededError("Purchase pages exceed 200. Database unchanged.")
-    rows = list(rows_by_order.values())
-    conn = get_connection(db_path)
-    try:
+    raise BoothLimitExceededError(f"Purchase pages exceed {MAX_LIBRARY_PAGES}. Database unchanged.")
+
+
+def update_from_network(db_path: str | Path, cookie_path: str | Path | None = None) -> int:
+    """Fetch, parse and store the purchase list. Returns the number of rows."""
+    from .db import get_connection
+
+    html_parser()
+    cookies = load_cookies(cookie_path)
+    rows = _fetch_library_rows(cookies)
+    with contextlib.closing(get_connection(db_path)) as conn:
         n = upsert_purchases(conn, rows)
         try:
             enrich_purchase_dates(conn, cookies)
@@ -679,5 +628,3 @@ def update_from_network(db_path: str | Path, cookie_path: str | Path | None = No
             # the order history is temporarily unavailable.
             log.warning("purchase date enrichment skipped: %s", type(e).__name__)
         return n
-    finally:
-        conn.close()

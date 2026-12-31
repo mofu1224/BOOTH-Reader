@@ -10,7 +10,7 @@ BOOTH購入品の取得・ダウンロード・ZIP展開・分類を管理する
 
 **クローン後、Windowsは`start.bat`、Apple Silicon Macは`start.command`（またはターミナルで`bash ./start.sh`）で起動します。** 初回準備・復旧・ブラウザー起動は自動です。Pythonの導入、Git LFS、追加ダウンロードは不要です。
 
-Mac・Windows対応版は`1.2.0`です。Macの認証には同梱の自作ホストとOS標準WebKitを使います。[構成・確認範囲](CROSS_PLATFORM.md)を参照してください。
+Mac・Windows対応版は`1.3.0`です。Macの認証には同梱の自作ホストとOS標準WebKitを使います。[構成・確認範囲](CROSS_PLATFORM.md)を参照してください。
 
 このリポジトリ自体が利用者向けの配布物です。通常のクローンには両OSの同梱物が含まれ、別の配布フォルダーの作成・コピーは不要です。
 

@@ -332,7 +332,23 @@ def test_no_secret_in_logs_during_full_flow(tmp_path, caplog):
     ],
 )
 def test_looks_logged_out_uses_exact_host(url, expected):
-    from core import auth, purchases
+    from core import net
 
-    assert auth._looks_logged_out(url) is expected
-    assert purchases._looks_logged_out(url) is expected
+    assert net.looks_logged_out(url) is expected
+
+
+@pytest.mark.parametrize(
+    "host, expected",
+    [
+        ("booth.pm", True),
+        ("shop.booth.pm", True),
+        ("evilbooth.pm", False),
+        ("booth.pm.example.com", False),
+        ("", False),
+        (None, False),
+    ],
+)
+def test_is_booth_host_is_anchored_to_the_domain(host, expected):
+    from core import net
+
+    assert net.is_booth_host(host) is expected

@@ -360,6 +360,27 @@ def safe_url(url: str) -> str:
     return f"{parts.scheme}://{host}{parts.path}" if host else "<invalid-url>"
 
 
+def is_booth_host(host: str | None) -> bool:
+    """True for ``booth.pm`` itself and any of its subdomains.
+
+    Exact and dot-anchored, so ``evilbooth.pm`` is not accepted. URL hosts come
+    from ``urlsplit().hostname``, which is already lower-case.
+    """
+    return host is not None and (host == "booth.pm" or host.endswith(".booth.pm"))
+
+
+def looks_logged_out(url: str) -> bool:
+    """True when a page fetch ended on a login page instead of the target."""
+    lowered = (url or "").lower()
+    if "login" in lowered:
+        return True
+    try:
+        host = urlsplit(lowered).hostname
+    except ValueError:
+        return False
+    return host == "accounts.pixiv.net"
+
+
 def is_login_url(url: str) -> bool:
     parts = urlsplit(url)
     return parts.hostname == "accounts.pixiv.net" or (
