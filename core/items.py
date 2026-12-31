@@ -17,8 +17,10 @@ from typing import Any, cast
 from urllib.parse import urljoin, urlsplit
 
 from . import auth, net
-from .errors import BoothAuthError, BoothLayoutChangedError, BoothPrerequisiteError
+from .db import immediate_transaction
+from .errors import BoothAuthError, BoothLayoutChangedError
 from .logging_setup import get_logger
+from .markup import node_text, parse_document
 
 log = get_logger(__name__)
 
@@ -37,35 +39,13 @@ def parse_item_url(value: str) -> tuple[str, str]:
     if not raw or len(raw) > MAX_URL_LENGTH:
         raise ValueError("Enter a BOOTH product URL")
     parts = urlsplit(raw)
-    host = (parts.hostname or "").lower()
-    if parts.scheme != "https" or (host != "booth.pm" and not host.endswith(".booth.pm")):
+    if parts.scheme != "https" or not net.is_booth_host(parts.hostname):
         raise ValueError("Enter a BOOTH product URL (https://booth.pm/)")
     match = ITEM_PATH_RE.match(parts.path)
     if match is None:
         raise ValueError("Enter a BOOTH product URL (https://booth.pm/ja/items/...)")
     item_id = match.group(1)
     return item_id, f"https://booth.pm/ja/items/{item_id}"
-
-
-def _html_parser() -> Any:
-    try:
-        from bs4 import BeautifulSoup
-    except ImportError as e:
-        raise BoothPrerequisiteError(
-            "beautifulsoup4 (HTML parser)",
-            "Run `start.bat --repair` to restore bundled dependencies.",
-        ) from e
-    return BeautifulSoup
-
-
-def _soup(html: str) -> Any:
-    if not html or not html.strip():
-        raise BoothLayoutChangedError("Empty product HTML.")
-    return _html_parser()(html, "html.parser")
-
-
-def _text(element: Any) -> str:
-    return element.get_text(" ", strip=True) if element is not None else ""
 
 
 def _collect_ld_nodes(value: object, out: list[dict[str, Any]]) -> None:
@@ -141,14 +121,14 @@ def _meta_content(soup: Any, key: str) -> str:
 
 
 def _shop_from_page(soup: Any) -> str:
-    shop = _text(soup.select_one(".shop-name"))
+    shop = node_text(soup.select_one(".shop-name"))
     if shop:
         return shop
     for anchor in soup.select("a[href]"):
         parts = urlsplit(urljoin("https://booth.pm", str(anchor.get("href") or "")))
         host = (parts.hostname or "").lower()
         if host.endswith(".booth.pm") and host != "booth.pm" and parts.path in ("", "/"):
-            name = _text(anchor)
+            name = node_text(anchor)
             if name:
                 return name
     return ""
@@ -176,7 +156,7 @@ def _https_url(value: str, base_url: str) -> str:
 
 def parse_item_page(html: str, page_url: str) -> dict[str, Any]:
     """Parse product metadata and free-download availability from an item page."""
-    soup = _soup(html)
+    soup = parse_document(html, "Empty product HTML.")
     product = _product_node(_ld_nodes(soup))
     page_text = soup.get_text(" ", strip=True)
 
@@ -196,7 +176,7 @@ def parse_item_page(html: str, page_url: str) -> dict[str, Any]:
     if not title:
         title = _strip_booth_suffix(_meta_content(soup, "og:title"), shop)
     if not title:
-        title = _strip_booth_suffix(_text(soup.select_one("title")), shop)
+        title = _strip_booth_suffix(node_text(soup.select_one("title")), shop)
     if not title:
         if "年齢確認" in page_text:
             raise BoothLayoutChangedError("Possible age verification page. Check in the browser.")
@@ -307,8 +287,7 @@ def delete_url_item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
     key = str(item_id or "").strip()
     if not key or len(key) > 128:
         raise ValueError("Product not found")
-    try:
-        conn.execute("BEGIN IMMEDIATE")
+    with immediate_transaction(conn):
         row = conn.execute("SELECT title,source FROM items WHERE item_id=?", (key,)).fetchone()
         if row is None:
             raise ValueError("Product not found")
@@ -316,9 +295,5 @@ def delete_url_item(conn: sqlite3.Connection, item_id: str) -> dict[str, Any]:
         if row["source"] != "url" or purchased is not None:
             raise ValueError("Only products added from a URL can be deleted")
         conn.execute("DELETE FROM items WHERE item_id=?", (key,))
-        conn.commit()
-    except (ValueError, sqlite3.Error):
-        conn.rollback()
-        raise
     log.info("item deleted item=%s", key)
     return {"ok": True, "item_id": key, "title": str(row["title"] or "")}

@@ -31,7 +31,7 @@ import sqlite3
 import sys
 import time
 import unicodedata
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import closing, redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, NoReturn, cast
 
@@ -49,6 +49,9 @@ DEFAULT_LIBRARY = str(BASE_DIR / "BOOTH-Reader-Library")
 apply_portable_env(BASE_DIR)
 
 SORT_CHOICES = ("newest", "oldest", "name", "shop")
+PRODUCT_COLUMNS = ["item_id", "title", "shop", "purchase_date", "price"]
+MAX_COOKIE_CHARS = 1_048_576
+MAX_ORDER_CHARS = 4_000_000
 
 EPILOG = """\
 Examples:
@@ -314,6 +317,34 @@ def _print_json(obj: object) -> None:
     print(json.dumps(obj, ensure_ascii=True, default=str))
 
 
+def _emit_products(
+    args: argparse.Namespace, rows: list[dict[str, Any]], payload: dict[str, Any]
+) -> None:
+    """Write the optional CSV, then the rows as JSON (``payload``) or a table."""
+    if args.csv:
+        from core.purchases import export_csv
+
+        out = export_csv(rows, args.csv)
+        payload["csv"] = str(out)
+        if not args.json:
+            print(f"csv -> {out} ({len(rows)} rows)")
+    if args.json:
+        _print_json(payload)
+    else:
+        _print_table(rows, PRODUCT_COLUMNS)
+
+
+def _read_json_array(value: str, error: str) -> list[object]:
+    """Decode a JSON array argument; ``-`` reads it from stdin."""
+    try:
+        raw: object = json.loads(sys.stdin.read(MAX_ORDER_CHARS + 1) if value == "-" else value)
+    except ValueError as e:
+        raise ValueError(error) from e
+    if not isinstance(raw, list):
+        raise ValueError(error)
+    return cast("list[object]", raw)
+
+
 # ---------------------------------------------------------------------------
 # Command implementations
 # ---------------------------------------------------------------------------
@@ -330,43 +361,42 @@ def _cmd_init_db(db_path: str) -> int:
     return 0
 
 
+def _parse_cookie_import(payload: str) -> list[dict[str, Any]]:
+    """Validate pasted cookie JSON; only BOOTH and pixiv cookies are accepted."""
+    from core.net import is_booth_host
+
+    if len(payload) > MAX_COOKIE_CHARS:
+        raise ValueError("Cookie file must be at most 1 MB")
+    try:
+        raw: object = json.loads(payload)
+    except ValueError as e:
+        raise ValueError("Invalid cookie JSON") from e
+    if isinstance(raw, dict):
+        raw = cast("dict[str, Any]", raw).get("cookies")
+
+    invalid = ValueError("Provide BOOTH / pixiv cookie JSON")
+    if not isinstance(raw, list) or not raw:
+        raise invalid
+    cookies: list[dict[str, Any]] = []
+    for entry in cast("list[object]", raw):
+        if not isinstance(entry, dict):
+            raise invalid
+        c = cast("dict[str, Any]", entry)
+        if not all(isinstance(c.get(key), str) for key in ("name", "value", "domain")):
+            raise invalid
+        host = c["domain"].lstrip(".")
+        if not (is_booth_host(host) or host == "pixiv.net" or host.endswith(".pixiv.net")):
+            raise invalid
+        cookies.append(dict(c, expires=c.get("expires", c.get("expirationDate", -1))))
+    return cookies
+
+
 def _cmd_auth(args: argparse.Namespace) -> int:
     from core import auth as auth_mod
 
     cpath = getattr(args, "cookie_path", None)
     if args.auth_cmd == "import":
-        payload = sys.stdin.read(1_048_577)
-        if len(payload) > 1_048_576:
-            raise ValueError("Cookie file must be at most 1 MB")
-        try:
-            raw_cookies: object = json.loads(payload)
-        except ValueError as e:
-            raise ValueError("Invalid cookie JSON") from e
-        if isinstance(raw_cookies, dict):
-            raw_cookies = cast("dict[str, Any]", raw_cookies).get("cookies")
-        if not isinstance(raw_cookies, list) or not raw_cookies:
-            raise ValueError("Provide BOOTH / pixiv cookie JSON")
-        cookies: list[dict[str, Any]] = []
-        for entry in cast("list[object]", raw_cookies):
-            if not isinstance(entry, dict):
-                raise ValueError("Provide BOOTH / pixiv cookie JSON")
-            c = cast("dict[str, Any]", entry)
-            domain = c.get("domain")
-            if (
-                not isinstance(c.get("name"), str)
-                or not isinstance(c.get("value"), str)
-                or not isinstance(domain, str)
-            ):
-                raise ValueError("Provide BOOTH / pixiv cookie JSON")
-            host = domain.lstrip(".")
-            if (
-                host != "booth.pm"
-                and not host.endswith(".booth.pm")
-                and host != "pixiv.net"
-                and not host.endswith(".pixiv.net")
-            ):
-                raise ValueError("Provide BOOTH / pixiv cookie JSON")
-            cookies.append(dict(c, expires=c.get("expires", c.get("expirationDate", -1))))
+        cookies = _parse_cookie_import(sys.stdin.read(MAX_COOKIE_CHARS + 1))
         auth_mod.save_cookies(cookies, cpath)
         _print_json({"ok": True, "count": len(cookies)})
         return 0
@@ -384,7 +414,7 @@ def _cmd_auth(args: argparse.Namespace) -> int:
         return 0
     if args.auth_cmd == "status":
         info = auth_mod.status(cpath, verify_network=args.verify_network)
-        if getattr(args, "json", False):
+        if args.json:
             _print_json(
                 {
                     "ok": True,
@@ -407,30 +437,15 @@ def _cmd_purchases(args: argparse.Namespace, db_path: str) -> int:
     updated = None
     if args.update_db:
         updated = purch_mod.update_from_network(db_path, cookie_path=args.cookie_path)
-        if not getattr(args, "json", False):
+        if not args.json:
             print(f"updated {updated} items")
-    conn = get_connection(db_path)
-    try:
+    with closing(get_connection(db_path)) as conn:
         rows = purch_mod.list_purchases(conn, limit=args.limit)
-    finally:
-        conn.close()
 
-    csv_out = None
-    if args.csv:
-        out = purch_mod.export_csv(rows, args.csv)
-        csv_out = str(out)
-        if not getattr(args, "json", False):
-            print(f"csv -> {out} ({len(rows)} rows)")
-
-    if getattr(args, "json", False):
-        payload: dict[str, Any] = {"count": len(rows), "items": rows}
-        if updated is not None:
-            payload["updated"] = updated
-        if csv_out is not None:
-            payload["csv"] = csv_out
-        _print_json(payload)
-    else:
-        _print_table(rows, ["item_id", "title", "shop", "purchase_date", "price"])
+    payload: dict[str, Any] = {"count": len(rows), "items": rows}
+    if updated is not None:
+        payload["updated"] = updated
+    _emit_products(args, rows, payload)
     return 0
 
 
@@ -446,11 +461,8 @@ def _cmd_download(args: argparse.Namespace, db_path: str, parser: argparse.Argum
 
     conc = dl_mod.check_concurrent(args.concurrent)
     if args.all:
-        conn = get_connection(db_path)
-        try:
+        with closing(get_connection(db_path)) as conn:
             ids = [r["item_id"] for r in conn.execute("SELECT item_id FROM items").fetchall()]
-        finally:
-            conn.close()
         if not ids:
             if args.json:
                 _print_json({"ok": [], "failed": [], "ok_count": 0, "failed_count": 0})
@@ -470,17 +482,10 @@ def _cmd_download(args: argparse.Namespace, db_path: str, parser: argparse.Argum
         extract=not args.no_extract,
         force=args.force,
     )
-    ok_n = len(res.get("ok", []))
-    failed = res.get("failed", [])
-    if getattr(args, "json", False):
-        _print_json(
-            {
-                "ok": res.get("ok", []),
-                "failed": failed,
-                "ok_count": ok_n,
-                "failed_count": len(failed),
-            }
-        )
+    ok, failed = res["ok"], res["failed"]
+    ok_n = len(ok)
+    if args.json:
+        _print_json({"ok": ok, "failed": failed, "ok_count": ok_n, "failed_count": len(failed)})
     else:
         print(f"done ok={ok_n} failed={len(failed)}")
         for f in failed:
@@ -488,58 +493,44 @@ def _cmd_download(args: argparse.Namespace, db_path: str, parser: argparse.Argum
     return 1 if failed else 0
 
 
+def _cleanup_downloads(args: argparse.Namespace, db_path: str) -> int:
+    """Delete ``.part`` leftovers without touching any recorded original."""
+    from core.db import get_connection
+    from core.download import cleanup_partials
+    from core.library_lock import library_lock
+    from core.library_paths import resolve_record
+
+    with library_lock(args.output_dir), closing(get_connection(db_path)) as conn:
+        protected: list[Path] = []
+        for row in conn.execute("SELECT path FROM downloads WHERE path != ''"):
+            protected.append(Path(row["path"]))
+            recovered = resolve_record(str(row["path"]), Path(args.output_dir))
+            if recovered is not None:
+                protected.append(recovered)
+        removed = cleanup_partials(args.output_dir, protected, downloads_only=True)
+    if args.json:
+        _print_json({"ok": True, "removed": removed})
+    else:
+        print(f"removed {removed} partial files")
+    return 0
+
+
 def _cmd_downloads(args: argparse.Namespace, db_path: str) -> int:
     if args.downloads_cmd == "cleanup":
-        from core.db import get_connection
-        from core.download import cleanup_partials
-        from core.library_lock import library_lock
-        from core.library_paths import resolve_record
-
-        with library_lock(args.output_dir):
-            conn = get_connection(db_path)
-            try:
-                protected: list[Path] = []
-                for row in conn.execute("SELECT path FROM downloads WHERE path != ''"):
-                    path = Path(row["path"])
-                    protected.append(path)
-                    recovered = resolve_record(str(row["path"]), Path(args.output_dir))
-                    if recovered is not None:
-                        protected.append(recovered)
-                removed = cleanup_partials(args.output_dir, protected, downloads_only=True)
-            finally:
-                conn.close()
-        if args.json:
-            _print_json({"ok": True, "removed": removed})
-        else:
-            print(f"removed {removed} partial files")
-        return 0
+        return _cleanup_downloads(args, db_path)
 
     from core.db import get_connection
 
     limit = max(1, min(int(args.limit or 200), 1000))
-    conn = get_connection(db_path)
-    try:
-        if args.status:
-            rows = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT item_id,file_name,path,status,sha256,downloaded_at FROM downloads"
-                    " WHERE status=? ORDER BY downloaded_at DESC LIMIT ?",
-                    (args.status, limit),
-                ).fetchall()
-            ]
-        else:
-            rows = [
-                dict(r)
-                for r in conn.execute(
-                    "SELECT item_id,file_name,path,status,sha256,downloaded_at FROM downloads"
-                    " ORDER BY downloaded_at DESC LIMIT ?",
-                    (limit,),
-                ).fetchall()
-            ]
-    finally:
-        conn.close()
-    if getattr(args, "json", False):
+    query = "SELECT item_id,file_name,path,status,sha256,downloaded_at FROM downloads"
+    params: tuple[Any, ...] = (limit,)
+    if args.status:
+        query += " WHERE status=?"
+        params = (args.status, limit)
+    query += " ORDER BY downloaded_at DESC LIMIT ?"
+    with closing(get_connection(db_path)) as conn:
+        rows = [dict(r) for r in conn.execute(query, params).fetchall()]
+    if args.json:
         _print_json({"count": len(rows), "downloads": rows, "status": args.status})
     else:
         _print_table(rows, ["item_id", "file_name", "status", "sha256", "downloaded_at"])
@@ -550,73 +541,56 @@ def _cmd_unclassified(args: argparse.Namespace, db_path: str) -> int:
     from core import lists as lists_mod
     from core.db import get_connection
 
-    conn = get_connection(db_path)
-    try:
+    with closing(get_connection(db_path)) as conn:
         rows = lists_mod.get_unclassified(conn, sort=args.sort, limit=args.limit)
-    finally:
-        conn.close()
+    _emit_products(args, rows, {"sort": args.sort, "count": len(rows), "items": rows})
+    return 0
 
-    csv_out = None
-    if args.csv:
-        from core.purchases import export_csv
 
-        out = export_csv(rows, args.csv)
-        csv_out = str(out)
-        if not getattr(args, "json", False):
-            print(f"csv -> {out} ({len(rows)} rows)")
+def _add_to_list(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
+    from core.lists import add_member
 
-    if getattr(args, "json", False):
-        payload: dict[str, Any] = {"sort": args.sort, "count": len(rows), "items": rows}
-        if csv_out is not None:
-            payload["csv"] = csv_out
+    payload: dict[str, Any] = {"ok": True, "item_id": str(args.item_id), "list": args.list}
+    if args.url:
+        from core.items import add_item_from_url
+
+        item = add_item_from_url(conn, args.url, cookie_path=args.cookie_path)
+        payload.update(item_id=str(item["item_id"]), item=item)
+    add_member(conn, args.list, payload["item_id"])
+    if args.json:
         _print_json(payload)
     else:
-        _print_table(rows, ["item_id", "title", "shop", "purchase_date", "price"])
-    return 0
+        print(f"added {payload['item_id']} -> {args.list}")
 
 
 def _cmd_lists(args: argparse.Namespace, db_path: str) -> int:
     from core import lists as lists_mod
     from core.db import get_connection
 
-    conn = get_connection(db_path)
-    try:
+    with closing(get_connection(db_path)) as conn:
         if args.lists_cmd == "library":
             _print_json(lists_mod.library(conn))
         elif args.lists_cmd == "sort":
             lists_mod.set_sort(conn, args.list, args.sort)
             _print_json({"ok": True})
         elif args.lists_cmd == "reorder":
-            try:
-                raw_items: object = json.loads(
-                    sys.stdin.read(4_000_001) if args.items == "-" else args.items
-                )
-            except ValueError as e:
-                raise ValueError("Invalid product ID array") from e
-            if not isinstance(raw_items, list):
-                raise ValueError("Invalid product ID array")
-            item_ids = cast("list[object]", raw_items)
+            error = "Invalid product ID array"
+            item_ids = _read_json_array(args.items, error)
             if any(not isinstance(i, str) for i in item_ids):
-                raise ValueError("Invalid product ID array")
+                raise ValueError(error)
             lists_mod.reorder(conn, args.list, cast("list[str]", item_ids))
             _print_json({"ok": True})
         elif args.lists_cmd == "reorder-lists":
-            try:
-                raw_lists: object = json.loads(
-                    sys.stdin.read(4_000_001) if args.lists == "-" else args.lists
-                )
-            except ValueError as e:
-                raise ValueError("Invalid list ID array") from e
-            if not isinstance(raw_lists, list):
-                raise ValueError("Invalid list ID array")
-            lists_mod.reorder_lists(conn, cast("list[int]", raw_lists))
+            # reorder_lists validates the element types itself.
+            list_ids = _read_json_array(args.lists, "Invalid list ID array")
+            lists_mod.reorder_lists(conn, cast("list[int]", list_ids))
             _print_json({"ok": True})
         elif args.lists_cmd == "create":
             lid = lists_mod.create_list(conn, args.name)
             print(f"created list {args.name} (id={lid})")
         elif args.lists_cmd == "list":
             rows = lists_mod.list_lists(conn)
-            if getattr(args, "json", False):
+            if args.json:
                 _print_json({"count": len(rows), "lists": rows})
             else:
                 for row in rows:
@@ -624,33 +598,13 @@ def _cmd_lists(args: argparse.Namespace, db_path: str) -> int:
                 if not rows:
                     print("(0 rows)")
         elif args.lists_cmd == "add":
-            if args.url:
-                from core.items import add_item_from_url
-
-                item = add_item_from_url(conn, args.url, cookie_path=args.cookie_path)
-                item_id = str(item["item_id"])
-            else:
-                item_id = str(args.item_id)
-            lists_mod.add_member(conn, args.list, item_id)
-            if getattr(args, "json", False):
-                payload: dict[str, Any] = {
-                    "ok": True,
-                    "item_id": item_id,
-                    "list": args.list,
-                }
-                if args.url:
-                    payload["item"] = item
-                _print_json(payload)
-            else:
-                print(f"added {item_id} -> {args.list}")
+            _add_to_list(conn, args)
         elif args.lists_cmd == "remove":
             n = lists_mod.remove_member(conn, args.list, args.item_id)
             print(f"removed {n} memberships")
         elif args.lists_cmd == "delete":
             n = lists_mod.delete_list(conn, args.name)
             print(f"deleted {n} lists")
-    finally:
-        conn.close()
     return 0
 
 
@@ -658,190 +612,217 @@ def _cmd_items(args: argparse.Namespace, db_path: str) -> int:
     from core.db import get_connection
     from core.items import delete_url_item
 
-    conn = get_connection(db_path)
-    try:
+    with closing(get_connection(db_path)) as conn:
         result = delete_url_item(conn, args.item_id)
-    finally:
-        conn.close()
-    if getattr(args, "json", False):
+    if args.json:
         _print_json(result)
     else:
         print(f"deleted {result['item_id']}")
     return 0
 
 
-def _cmd_doctor(args: argparse.Namespace, db_path: str) -> int:
-    """Report on install health: deps, database, cookies, library, disk."""
-    import shutil
+class _DoctorReport:
+    """Ordered check results. Only a failed ``fatal`` check fails the command."""
 
-    from core.auth import has_cookies
-    from core.version import __version__
+    def __init__(self) -> None:
+        self.checks: list[dict[str, Any]] = []
 
-    library = Path(getattr(args, "library", None) or DEFAULT_LIBRARY)
-    checks: list[dict[str, Any]] = []
+    def add(self, name: str, ok: bool, detail: str, *, fatal: bool = False) -> None:
+        self.checks.append({"name": name, "ok": bool(ok), "detail": detail, "fatal": fatal})
 
-    def add(name: str, ok: bool, detail: str, *, fatal: bool = False) -> None:
-        checks.append({"name": name, "ok": bool(ok), "detail": detail, "fatal": fatal})
+    @property
+    def ok(self) -> bool:
+        return all(c["ok"] for c in self.checks if c["fatal"])
 
-    add("version", True, __version__)
-    add("python", sys.version_info >= (3, 10), f"{sys.version.split()[0]} ({sys.executable})")
+    @property
+    def warnings(self) -> int:
+        return sum(not c["ok"] and not c["fatal"] for c in self.checks)
 
-    for module, required in (
-        ("httpx", True),
-        ("bs4", True),
-        ("fastapi", True),
-        ("uvicorn", True),
-        ("pydantic", True),
-        ("playwright", True),
-    ):
+    def print_text(self) -> None:
+        for c in self.checks:
+            mark = "OK  " if c["ok"] else ("FAIL" if c["fatal"] else "WARN")
+            print(f"[{mark}] {c['name']:16} {c['detail']}")
+        print()
+        if not self.ok:
+            print("Critical checks failed")
+        elif self.warnings:
+            print(f"{self.warnings} warnings (can continue)")
+        else:
+            print("All checks passed")
+
+
+def _inside_repo(path: Path) -> bool:
+    try:
+        return path.resolve().is_relative_to(BASE_DIR.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _doctor_dependencies(report: _DoctorReport) -> None:
+    for module in ("httpx", "bs4", "fastapi", "uvicorn", "pydantic", "playwright"):
         try:
             mod = __import__(module)
-            ver = getattr(mod, "__version__", "?")
         except ImportError:
-            add(f"dep:{module}", False, "not installed", fatal=required)
+            report.add(f"dep:{module}", False, "not installed", fatal=True)
         else:
-            add(f"dep:{module}", True, str(ver))
+            report.add(f"dep:{module}", True, str(getattr(mod, "__version__", "?")))
 
-    # The runtime manifest names the concrete engine (WebView2 in the shipped
-    # bundle) so doctor reports exactly what `auth login` will launch.
+
+def _browser_engine() -> str:
+    """Engine named by the runtime manifest (WebView2 in the Windows bundle).
+
+    ``doctor`` therefore reports exactly what ``auth login`` will launch.
+    """
     try:
         from core.platforms import load_manifest
 
-        engine = load_manifest(BASE_DIR)["browser"]["engine"]
+        return str(load_manifest(BASE_DIR)["browser"]["engine"])
     except (OSError, KeyError, ValueError):
-        engine = "chromium"
+        return "chromium"
 
-    # The Playwright package alone is not enough: the browser runtime is
-    # restored from vendor/ by start.bat. Detecting it here is far better than
-    # letting it surface as a confusing launch failure in `auth login`.
+
+def _doctor_browser(report: _DoctorReport, engine: str) -> None:
+    """Launch the browser once.
+
+    The Playwright package alone is not enough: the browser runtime is restored
+    from vendor/ by start.bat. Detecting it here is far better than letting it
+    surface as a confusing launch failure in ``auth login``.
+    """
     try:
         from playwright.sync_api import sync_playwright
-
-        try:
-            with sync_playwright() as pw:
-                from core.browser import launch_browser
-
-                browser = launch_browser(pw, headless=True)
-                browser.close()
-            add(f"browser:{engine}", True, "installed")
-        except Exception as e:  # noqa: BLE001
-            add(
-                f"browser:{engine}",
-                False,
-                f"Cannot launch browser. Run `{launcher_name()} --repair` ({type(e).__name__})",
-                fatal=True,
-            )
     except ImportError:
-        add(f"browser:{engine}", False, "playwright not installed", fatal=True)
-
-    # Portable layout: the interpreter and the browser should travel with the
-    # folder. Informational (fatal=False): a system-wide setup still runs, but
-    # a moved or copied folder without these is the classic "worked yesterday"
-    # failure, so doctor names it before it bites.
+        report.add(f"browser:{engine}", False, "playwright not installed", fatal=True)
+        return
     try:
-        exe_inside = Path(sys.executable).resolve().is_relative_to(BASE_DIR.resolve())
-    except (OSError, ValueError):
-        exe_inside = False
+        with sync_playwright() as pw:
+            from core.browser import launch_browser
+
+            launch_browser(pw, headless=True).close()
+    except Exception as e:  # noqa: BLE001
+        report.add(
+            f"browser:{engine}",
+            False,
+            f"Cannot launch browser. Run `{launcher_name()} --repair` ({type(e).__name__})",
+            fatal=True,
+        )
+    else:
+        report.add(f"browser:{engine}", True, "installed")
+
+
+def _doctor_portable(report: _DoctorReport, engine: str) -> None:
+    """Report whether the interpreter and browser travel with the folder.
+
+    Informational (never fatal): a system-wide setup still runs, but a moved or
+    copied folder without these is the classic "worked yesterday" failure, so
+    doctor names it before it bites.
+    """
+    exe_inside = _inside_repo(Path(sys.executable))
     try:
         from tools.portable import venv_base_home
 
-        _base = venv_base_home(BASE_DIR)
-        _base_inside = True if _base is None else _base.resolve().is_relative_to(BASE_DIR.resolve())
+        base = venv_base_home(BASE_DIR)
+        base_inside = base is None or base.resolve().is_relative_to(BASE_DIR.resolve())
     except (OSError, ValueError):
-        _base_inside = True
-    add(
+        base_inside = True
+    report.add(
         "portable:venv",
         exe_inside,
         f"{sys.executable} "
         + ("(repo-local)" if exe_inside else "(outside repo: run start.bat to create .venv)")
-        + ("" if _base_inside else " [base outside repo: run start.bat --repair]"),
+        + ("" if base_inside else " [base outside repo: run start.bat --repair]"),
     )
+
     browsers = effective_browsers_path(BASE_DIR)
-    try:
-        browsers_inside = browsers.resolve().is_relative_to(BASE_DIR.resolve())
-    except (OSError, ValueError):
-        browsers_inside = False
     if engine == "webview2":
-        has_repo_browser = (browsers / "webview2/msedgewebview2.exe").is_file()
+        installed = (browsers / "webview2/msedgewebview2.exe").is_file()
     elif engine == "native-webkit":
-        has_repo_browser = (browsers / "native-webkit/booth-webkit-host").is_file()
+        installed = (browsers / "native-webkit/booth-webkit-host").is_file()
     else:
-        has_repo_browser = any(browsers.glob("chromium*")) if browsers.is_dir() else False
-    add(
+        installed = browsers.is_dir() and any(browsers.glob("chromium*"))
+    report.add(
         "portable:browsers",
-        browsers_inside,
-        f"{browsers} " + ("(installed)" if has_repo_browser else "(not installed: run start.bat)"),
+        _inside_repo(browsers),
+        f"{browsers} " + ("(installed)" if installed else "(not installed: run start.bat)"),
     )
 
-    db = Path(db_path)
-    add("db:path", True, str(db))
-    if db.exists():
-        try:
-            from core.db import SCHEMA_VERSION, check_integrity, schema_version, table_names
 
-            expected = {"items", "purchases", "downloads", "lists", "list_members"}
-            present = set(table_names(db))
-            add(
-                "db:tables", expected <= present, ",".join(sorted(present)) or "(empty)", fatal=True
-            )
-            version = schema_version(db)
-            add(
-                "db:schema",
-                version == SCHEMA_VERSION,
-                f"v{version} (required: v{SCHEMA_VERSION})",
-                fatal=True,
-            )
-            report = check_integrity(db)
-            add(
-                "db:integrity",
-                report["ok"],
-                "ok"
-                if report["ok"]
-                else f"{report['integrity']} / FK={len(report['foreign_key_violations'])}",
-                fatal=True,
-            )
-        except Exception as e:  # noqa: BLE001
-            add("db:open", False, f"{type(e).__name__}: {e}", fatal=True)
-    else:
-        add("db:exists", False, "not created; run `start.bat init-db`", fatal=False)
+def _doctor_database(report: _DoctorReport, db: Path) -> None:
+    report.add("db:path", True, str(db))
+    if not db.exists():
+        report.add("db:exists", False, "not created; run `start.bat init-db`")
+        return
+    try:
+        from core.db import SCHEMA_VERSION, check_integrity, schema_version, table_names
+
+        expected = {"items", "purchases", "downloads", "lists", "list_members"}
+        present = set(table_names(db))
+        report.add(
+            "db:tables", expected <= present, ",".join(sorted(present)) or "(empty)", fatal=True
+        )
+        version = schema_version(db)
+        report.add(
+            "db:schema",
+            version == SCHEMA_VERSION,
+            f"v{version} (required: v{SCHEMA_VERSION})",
+            fatal=True,
+        )
+        integrity = check_integrity(db)
+        report.add(
+            "db:integrity",
+            integrity["ok"],
+            "ok"
+            if integrity["ok"]
+            else f"{integrity['integrity']} / FK={len(integrity['foreign_key_violations'])}",
+            fatal=True,
+        )
+    except Exception as e:  # noqa: BLE001
+        report.add("db:open", False, f"{type(e).__name__}: {e}", fatal=True)
+
+
+def _doctor_library(report: _DoctorReport, library: Path) -> None:
+    import shutil
+    import tempfile
+
+    try:
+        library.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=library) as probe:
+            probe.write(b"ok")
+        free = shutil.disk_usage(str(library)).free
+        report.add("library", True, f"{library} ({free / 1024**3:.1f} GB free)")
+    except OSError as e:
+        report.add("library", False, f"{library}: {type(e).__name__}", fatal=True)
+
+
+def _cmd_doctor(args: argparse.Namespace, db_path: str) -> int:
+    """Report on install health: deps, database, cookies, library, disk."""
+    from core.auth import has_cookies
+    from core.version import __version__
+
+    report = _DoctorReport()
+    report.add("version", True, __version__)
+    report.add(
+        "python", sys.version_info >= (3, 10), f"{sys.version.split()[0]} ({sys.executable})"
+    )
+    _doctor_dependencies(report)
+    engine = _browser_engine()
+    _doctor_browser(report, engine)
+    _doctor_portable(report, engine)
+    _doctor_database(report, Path(db_path))
 
     cookie_file = Path(getattr(args, "cookie_path", None) or (BASE_DIR / "data" / "cookies.json"))
     have_jar = has_cookies(cookie_file)
-    add(
+    report.add(
         "cookies",
         have_jar,
         f"{cookie_file} " + ("present" if have_jar else "missing; run `start.bat auth login`"),
     )
-
-    try:
-        library.mkdir(parents=True, exist_ok=True)
-        import tempfile
-
-        with tempfile.TemporaryFile(dir=library) as probe:
-            probe.write(b"ok")
-        free = shutil.disk_usage(str(library)).free
-        add("library", True, f"{library} ({free / 1024**3:.1f} GB free)")
-    except OSError as e:
-        add("library", False, f"{library}: {type(e).__name__}", fatal=True)
-
-    ok = all(c["ok"] for c in checks if c["fatal"])
-    warnings = [c for c in checks if not c["ok"] and not c["fatal"]]
+    _doctor_library(report, Path(getattr(args, "library", None) or DEFAULT_LIBRARY))
 
     if getattr(args, "json", False):
-        _print_json({"ok": ok, "checks": checks, "warnings": len(warnings)})
+        _print_json({"ok": report.ok, "checks": report.checks, "warnings": report.warnings})
     else:
-        for c in checks:
-            mark = "OK  " if c["ok"] else ("FAIL" if c["fatal"] else "WARN")
-            print(f"[{mark}] {c['name']:16} {c['detail']}")
-        print()
-        print(
-            "All checks passed"
-            if ok and not warnings
-            else (
-                "Critical checks failed" if not ok else f"{len(warnings)} warnings (can continue)"
-            )
-        )
-    return 0 if ok else 1
+        report.print_text()
+    return 0 if report.ok else 1
 
 
 def _cmd_web(args: argparse.Namespace, db_path: str) -> int:
@@ -853,7 +834,7 @@ def _cmd_web(args: argparse.Namespace, db_path: str) -> int:
         host=args.host,
         port=int(args.port),
         db_path=db_path,
-        library_root=getattr(args, "output_dir", None) or DEFAULT_LIBRARY,
+        library_root=args.output_dir or DEFAULT_LIBRARY,
     )
     return 0
 
@@ -894,6 +875,64 @@ def _run_capture(argv: list[str]) -> tuple[int, str, str, Any]:
     return code, out_text, err_text, payload
 
 
+def _reads_stdin(argv: list[str]) -> bool:
+    """True for commands that would consume the worker's own request stream."""
+    pairs = [argv[i : i + 2] for i in range(len(argv))]
+    return (
+        argv[:2] == ["auth", "import"]
+        or (argv[:2] == ["lists", "reorder"] and ["--items", "-"] in pairs)
+        or (argv[:2] == ["lists", "reorder-lists"] and ["--lists", "-"] in pairs)
+    )
+
+
+def _rpc_failure(request_id: Any, error: str, returncode: int = 2) -> dict[str, Any]:
+    return {"id": request_id, "ok": False, "returncode": returncode, "error": error}
+
+
+def _rpc_response(line: str, db_path: str) -> dict[str, Any]:
+    """Execute one request line and return the response object. Never raises."""
+    try:
+        request: object = json.loads(line)
+    except ValueError:
+        return _rpc_failure(None, "invalid JSON request")
+    if not isinstance(request, dict):
+        return _rpc_failure(None, "request must be a JSON object")
+    body = cast("dict[str, Any]", request)
+    request_id = body.get("id")
+    raw_argv = body.get("args")
+    if not isinstance(raw_argv, list) or not all(
+        isinstance(a, str) for a in cast("list[object]", raw_argv)
+    ):
+        return _rpc_failure(request_id, "args must be a list of strings")
+
+    argv = cast("list[str]", raw_argv)
+    # Never let a request reach a subcommand's own --db: the worker's DB is
+    # authoritative for its lifetime.
+    filtered = [a for i, a in enumerate(argv) if not (a == "--db" or _is_db_value(argv, i))]
+    if any(a in {"rpc", "web", "login"} for a in filtered[:2]) or _reads_stdin(filtered):
+        return _rpc_failure(
+            request_id, "interactive or recursive commands are not supported by RPC"
+        )
+
+    started = time.perf_counter()
+    try:
+        code, out_text, err_text, payload = _run_capture([*filtered, "--db", db_path])
+    except Exception as e:  # noqa: BLE001 - a bad request must not kill the worker
+        return _rpc_failure(request_id, f"{type(e).__name__}: {e}", returncode=1)
+    response: dict[str, Any] = {
+        "id": request_id,
+        "ok": code == 0,
+        "returncode": code,
+        "data": payload,
+        "stdout": out_text[-4000:],
+        "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
+    }
+    if code != 0:
+        response["error"] = _last_line(err_text) or _last_line(out_text) or f"exit {code}"
+        response["stderr"] = err_text[-4000:]
+    return response
+
+
 def _serve_rpc(db_path: str, level: str) -> int:
     """Serve newline-delimited JSON requests on stdin/stdout.
 
@@ -932,95 +971,8 @@ def _serve_rpc(db_path: str, level: str) -> int:
         if not line:
             return 0
         line = line.strip()
-        if not line:
-            continue
-        try:
-            request: object = json.loads(line)
-        except ValueError:
-            _rpc_emit(
-                stdout, {"id": None, "ok": False, "returncode": 2, "error": "invalid JSON request"}
-            )
-            continue
-        if not isinstance(request, dict):
-            _rpc_emit(
-                stdout,
-                {
-                    "id": None,
-                    "ok": False,
-                    "returncode": 2,
-                    "error": "request must be a JSON object",
-                },
-            )
-            continue
-        body = cast("dict[str, Any]", request)
-        request_id = body.get("id")
-        raw_argv = body.get("args")
-        if not isinstance(raw_argv, list) or not all(
-            isinstance(a, str) for a in cast("list[object]", raw_argv)
-        ):
-            _rpc_emit(
-                stdout,
-                {
-                    "id": request_id,
-                    "ok": False,
-                    "returncode": 2,
-                    "error": "args must be a list of strings",
-                },
-            )
-            continue
-        argv = cast("list[str]", raw_argv)
-        # Never let a request reach a subcommand's own --db: the worker's DB is
-        # authoritative for its lifetime.
-        filtered = [a for i, a in enumerate(argv) if not (a == "--db" or _is_db_value(argv, i))]
-        stdin_command = (
-            filtered[:2] == ["auth", "import"]
-            or (
-                filtered[:2] == ["lists", "reorder"]
-                and any(filtered[i : i + 2] == ["--items", "-"] for i in range(len(filtered)))
-            )
-            or (
-                filtered[:2] == ["lists", "reorder-lists"]
-                and any(filtered[i : i + 2] == ["--lists", "-"] for i in range(len(filtered)))
-            )
-        )
-        if any(a in {"rpc", "web", "login"} for a in filtered[:2]) or stdin_command:
-            _rpc_emit(
-                stdout,
-                {
-                    "id": request_id,
-                    "ok": False,
-                    "returncode": 2,
-                    "error": "interactive or recursive commands are not supported by RPC",
-                },
-            )
-            continue
-        started = time.perf_counter()
-        try:
-            code, out_text, err_text, payload = _run_capture([*filtered, "--db", db_path])
-        except Exception as e:  # noqa: BLE001 - a bad request must not kill the worker
-            _rpc_emit(
-                stdout,
-                {
-                    "id": request_id,
-                    "ok": False,
-                    "returncode": 1,
-                    "error": f"{type(e).__name__}: {e}",
-                },
-            )
-            continue
-        elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
-        response: dict[str, Any] = {
-            "id": request_id,
-            "ok": code == 0,
-            "returncode": code,
-            "data": payload,
-            "stdout": out_text[-4000:],
-            "elapsed_ms": elapsed_ms,
-        }
-        if code != 0:
-            response["error"] = _last_line(err_text) or _last_line(out_text) or f"exit {code}"
-            response["stderr"] = err_text[-4000:]
-        _rpc_emit(stdout, response)
+        if line:
+            _rpc_emit(stdout, _rpc_response(line, db_path))
 
 
 def _is_db_value(argv: list[str], index: int) -> bool:
@@ -1087,7 +1039,7 @@ def main(  # noqa: PLR0911 - a flat command table reads better than a dispatch m
     if not _already_configured:
         setup_logging(level)
 
-    if getattr(args, "version", False):
+    if args.version:
         from core.version import __version__
 
         print(f"BOOTH-Reader {__version__}")
@@ -1145,7 +1097,7 @@ def _cmd_writes(args: argparse.Namespace) -> bool:
     if command in ("init-db", "download"):
         return True
     if command == "purchases":
-        return bool(getattr(args, "update_db", False))
+        return bool(args.update_db)
     return False
 
 

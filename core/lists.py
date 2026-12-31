@@ -5,6 +5,8 @@ from __future__ import annotations
 import sqlite3
 from typing import Any
 
+from .db import immediate_transaction
+
 SORTS = ("newest", "oldest", "name", "shop")
 
 ORDER_BY = {
@@ -71,6 +73,13 @@ def _resolve_list(conn: sqlite3.Connection, name_or_id: str) -> int | None:
     return int(row["list_id"]) if row is not None else None
 
 
+def _require_list(conn: sqlite3.Connection, name_or_id: str) -> int:
+    list_id = _resolve_list(conn, name_or_id)
+    if list_id is None:
+        raise ValueError("List not found")
+    return list_id
+
+
 def delete_list(conn: sqlite3.Connection, name_or_id: str) -> int:
     list_id = _resolve_list(conn, name_or_id)
     cur = conn.execute("DELETE FROM lists WHERE list_id=?", (list_id,))
@@ -84,32 +93,28 @@ def add_member(conn: sqlite3.Connection, list_id_or_name: str | int, item_id: st
     if conn.execute("SELECT 1 FROM items WHERE item_id=?", (item_id,)).fetchone() is None:
         raise ValueError(f"item_id not found: {item_id}")
     try:
-        conn.execute("BEGIN IMMEDIATE")
-        list_id = _resolve_list(conn, key)
-        existing = conn.execute(
-            "SELECT list_id FROM list_members WHERE item_id=? AND list_id<>?",
-            (item_id, list_id if list_id is not None else -1),
-        ).fetchone()
-        if existing is not None:
-            raise ValueError("Product already belongs to another list")
-        if list_id is None:
+        with immediate_transaction(conn):
+            list_id = _resolve_list(conn, key)
+            existing = conn.execute(
+                "SELECT list_id FROM list_members WHERE item_id=? AND list_id<>?",
+                (item_id, list_id if list_id is not None else -1),
+            ).fetchone()
+            if existing is not None:
+                raise ValueError("Product already belongs to another list")
+            if list_id is None:
+                conn.execute(
+                    "INSERT INTO lists(name,position) "
+                    "SELECT ?,COALESCE(MAX(position),-1)+1 FROM lists",
+                    (key,),
+                )
+                list_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
             conn.execute(
-                "INSERT INTO lists(name,position) SELECT ?,COALESCE(MAX(position),-1)+1 FROM lists",
-                (key,),
+                "INSERT INTO list_members(list_id,item_id,position) "
+                "SELECT ?,?,COALESCE(MAX(position),-1)+1 FROM list_members WHERE list_id=? "
+                "ON CONFLICT DO NOTHING",
+                (list_id, item_id, list_id),
             )
-            list_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
-        conn.execute(
-            "INSERT INTO list_members(list_id,item_id,position) "
-            "SELECT ?,?,COALESCE(MAX(position),-1)+1 FROM list_members WHERE list_id=? "
-            "ON CONFLICT DO NOTHING",
-            (list_id, item_id, list_id),
-        )
-        conn.commit()
-    except ValueError:
-        conn.rollback()
-        raise
     except sqlite3.Error as e:
-        conn.rollback()
         raise ValueError(f"Failed to add product to list ({type(e).__name__})") from e
 
 
@@ -123,19 +128,14 @@ def remove_member(conn: sqlite3.Connection, list_id_or_name: str, item_id: str) 
 def set_sort(conn: sqlite3.Connection, key: str, sort: str) -> None:
     if sort not in (*SORTS, "manual"):
         raise ValueError("Invalid sort order")
-    list_id = _resolve_list(conn, key)
-    if list_id is None:
-        raise ValueError("List not found")
+    list_id = _require_list(conn, key)
     conn.execute("UPDATE lists SET sort=? WHERE list_id=?", (sort, list_id))
     conn.commit()
 
 
 def reorder(conn: sqlite3.Connection, key: str, item_ids: list[str]) -> None:
-    list_id = _resolve_list(conn, key)
-    if list_id is None:
-        raise ValueError("List not found")
-    try:
-        conn.execute("BEGIN IMMEDIATE")
+    list_id = _require_list(conn, key)
+    with immediate_transaction(conn):
         members = {
             r[0]
             for r in conn.execute("SELECT item_id FROM list_members WHERE list_id=?", (list_id,))
@@ -147,17 +147,12 @@ def reorder(conn: sqlite3.Connection, key: str, item_ids: list[str]) -> None:
             [(position, list_id, item_id) for position, item_id in enumerate(item_ids)],
         )
         conn.execute("UPDATE lists SET sort='manual' WHERE list_id=?", (list_id,))
-        conn.commit()
-    except (ValueError, sqlite3.Error):
-        conn.rollback()
-        raise
 
 
 def reorder_lists(conn: sqlite3.Connection, list_ids: list[int]) -> None:
     if any(type(i) is not int or not 1 <= i <= 2**63 - 1 for i in list_ids):
         raise ValueError("Invalid list ID array")
-    try:
-        conn.execute("BEGIN IMMEDIATE")
+    with immediate_transaction(conn):
         existing = {row[0] for row in conn.execute("SELECT list_id FROM lists")}
         if len(list_ids) != len(set(list_ids)) or set(list_ids) != existing:
             raise ValueError("Lists changed. Refresh the page")
@@ -165,10 +160,6 @@ def reorder_lists(conn: sqlite3.Connection, list_ids: list[int]) -> None:
             "UPDATE lists SET position=? WHERE list_id=?",
             [(position, list_id) for position, list_id in enumerate(list_ids)],
         )
-        conn.commit()
-    except (ValueError, sqlite3.Error):
-        conn.rollback()
-        raise
 
 
 def library(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -186,43 +177,46 @@ def library(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def get_unclassified(
-    conn: sqlite3.Connection, sort: str = "newest", limit: int | None = None
+_ITEM_COLUMNS = """i.item_id,i.title,i.url,i.shop,i.thumbnail,i.category,i.published_at,
+                   p.purchase_date,p.price,i.created_at,i.source"""
+
+
+def _fetch_items(
+    conn: sqlite3.Connection, query: str, sort: str, limit: int | None
 ) -> list[dict[str, Any]]:
-    """Return items that are not in any list.
+    """Run one of the fixed item queries below, ordered and optionally limited.
 
     The only interpolated fragment is ``ORDER_BY[sort]``, a constant taken from
     a fixed dict after validation in :func:`_order`, so no caller input ever
     reaches the SQL text. Values are always bound as parameters.
     """
-    order = _order(sort)
-    q = f"""SELECT i.item_id,i.title,i.url,i.shop,i.thumbnail,i.category,i.published_at,
-                   p.purchase_date,p.price,i.created_at,i.source
+    query += f" ORDER BY {_order(sort)}"
+    params: tuple[int, ...] = ()
+    limit = _clamp_limit(limit)
+    if limit is not None:
+        query += " LIMIT ?"
+        params = (limit,)
+    return [dict(r) for r in conn.execute(query, params).fetchall()]
+
+
+def get_unclassified(
+    conn: sqlite3.Connection, sort: str = "newest", limit: int | None = None
+) -> list[dict[str, Any]]:
+    """Return items that are not in any list."""
+    query = f"""SELECT {_ITEM_COLUMNS}
             FROM items i
             LEFT JOIN purchases p ON p.item_id=i.item_id
             LEFT JOIN list_members m ON m.item_id=i.item_id
-            WHERE m.item_id IS NULL
-            ORDER BY {order}"""  # noqa: S608
-    limit = _clamp_limit(limit)
-    if limit is not None:
-        q += " LIMIT ?"
-        return [dict(r) for r in conn.execute(q, (limit,)).fetchall()]
-    return [dict(r) for r in conn.execute(q).fetchall()]
+            WHERE m.item_id IS NULL"""  # noqa: S608
+    return _fetch_items(conn, query, sort, limit)
 
 
 def get_classified(
     conn: sqlite3.Connection, sort: str = "newest", limit: int | None = None
 ) -> list[dict[str, Any]]:
     """Return items that belong to at least one list."""
-    order = _order(sort)
-    q = f"""SELECT DISTINCT i.item_id,i.title,i.url,i.shop,i.thumbnail,i.category,i.published_at,
-                   p.purchase_date,p.price,i.created_at,i.source
+    query = f"""SELECT DISTINCT {_ITEM_COLUMNS}
             FROM items i
             LEFT JOIN purchases p ON p.item_id=i.item_id
-            INNER JOIN list_members m ON m.item_id=i.item_id
-            ORDER BY {order}"""  # noqa: S608
-    limit = _clamp_limit(limit)
-    if limit is not None:
-        q += " LIMIT ?"
-        return [dict(r) for r in conn.execute(q, (limit,)).fetchall()]
-    return [dict(r) for r in conn.execute(q).fetchall()]
+            INNER JOIN list_members m ON m.item_id=i.item_id"""  # noqa: S608
+    return _fetch_items(conn, query, sort, limit)

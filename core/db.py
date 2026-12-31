@@ -26,7 +26,8 @@ be reconciled from the filesystem.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -127,15 +128,27 @@ def get_connection(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+@contextmanager
+def immediate_transaction(conn: sqlite3.Connection) -> Generator[None, None, None]:
+    """Take the write lock up front; commit on success, roll back on failure.
+
+    A rejected precondition is raised as ``ValueError`` inside the block, so
+    the check and the write it guards see the same state.
+    """
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        yield
+        conn.commit()
+    except (ValueError, sqlite3.Error):
+        conn.rollback()
+        raise
+
+
 def ensure_current_schema(db_path: str | Path) -> None:
     """Upgrade known existing schemas; do not create or repair an empty DB."""
     if not Path(db_path).is_file():
         return
-    conn = get_connection(db_path)
-    try:
-        current = _user_version(conn)
-    finally:
-        conn.close()
+    current = schema_version(db_path)
     if 0 < current < SCHEMA_VERSION:
         init_db(db_path)
 
@@ -225,8 +238,6 @@ def _add_download_url(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE downloads ADD COLUMN url TEXT NOT NULL DEFAULT ''")
 
 
-# Forward-only migrations. Append new entries; never edit or reorder a shipped
-# one, because a user upgrading from an older build replays from their version.
 def _add_list_order(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE lists ADD COLUMN sort TEXT NOT NULL DEFAULT 'newest'")
     conn.execute("ALTER TABLE list_members ADD COLUMN position INTEGER NOT NULL DEFAULT 0")
@@ -278,6 +289,8 @@ def _add_order_history(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_order_items_item ON order_items(item_id)")
 
 
+# Forward-only migrations. Append new entries; never edit or reorder a shipped
+# one, because a user upgrading from an older build replays from their version.
 _MIGRATIONS: list[_Migration] = [
     _Migration(1, _add_perf_indexes, "add list_members.item_id and downloads.status indexes"),
     _Migration(2, _add_download_url, "record the source url of each downloads row"),
@@ -292,29 +305,22 @@ _MIGRATIONS: list[_Migration] = [
 
 
 def table_names(db_path: str | Path) -> list[str]:
-    conn = get_connection(db_path)
-    try:
+    with closing(get_connection(db_path)) as conn:
         rows = conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
             " ORDER BY name"
         ).fetchall()
         return [r["name"] for r in rows]
-    finally:
-        conn.close()
 
 
 def schema_version(db_path: str | Path) -> int:
-    conn = get_connection(db_path)
-    try:
+    with closing(get_connection(db_path)) as conn:
         return _user_version(conn)
-    finally:
-        conn.close()
 
 
 def check_integrity(db_path: str | Path) -> dict[str, Any]:
     """Run SQLite's structural and FK checks. Used by ``doctor`` and tests."""
-    conn = get_connection(db_path)
-    try:
+    with closing(get_connection(db_path)) as conn:
         integrity = [r[0] for r in conn.execute("PRAGMA integrity_check").fetchall()]
         fk_rows = [list(r) for r in conn.execute("PRAGMA foreign_key_check").fetchall()]
         return {
@@ -322,16 +328,11 @@ def check_integrity(db_path: str | Path) -> dict[str, Any]:
             "integrity": integrity,
             "foreign_key_violations": fk_rows,
         }
-    finally:
-        conn.close()
 
 
 def vacuum(db_path: str | Path) -> None:
-    conn = get_connection(db_path)
-    try:
+    with closing(get_connection(db_path)) as conn:
         conn.execute("VACUUM")
-    finally:
-        conn.close()
 
 
 def checkpoint(db_path: str | Path) -> None:

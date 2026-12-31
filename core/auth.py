@@ -173,6 +173,10 @@ _restrict_permissions = restrict_permissions
 # ---------------------------------------------------------------------------
 
 
+def _has_named_cookie(entries: list[object]) -> bool:
+    return any(isinstance(c, dict) and cast("dict[str, Any]", c).get("name") for c in entries)
+
+
 def save_cookies(cookies: list[dict[str, Any]], path: str | Path | None = None) -> Path:
     """Persist a cookie jar atomically, then lock it to this account."""
     p = cookie_path(path)
@@ -181,8 +185,7 @@ def save_cookies(cookies: list[dict[str, Any]], path: str | Path | None = None) 
     raw_cookies = cast("object", cookies)
     if not isinstance(raw_cookies, list) or not raw_cookies:
         raise BoothAuthError("Cookies to save are empty or invalid.")
-    entries = cast("list[object]", raw_cookies)
-    if not any(isinstance(c, dict) and cast("dict[str, Any]", c).get("name") for c in entries):
+    if not _has_named_cookie(cast("list[object]", raw_cookies)):
         raise BoothAuthError("Invalid cookie format (missing name).")
     p.parent.mkdir(parents=True, exist_ok=True)
     # Values are never logged; only the count and the path.
@@ -229,8 +232,7 @@ def load_cookies(path: str | Path | None = None) -> list[dict[str, Any]]:
         raise BoothAuthError(f"Cannot read cookies ({type(e).__name__}).") from e
     if not isinstance(data, list) or not data:
         raise BoothAuthError("Cookies are empty or invalid.")
-    entries = cast("list[object]", data)
-    if not any(isinstance(c, dict) and cast("dict[str, Any]", c).get("name") for c in entries):
+    if not _has_named_cookie(cast("list[object]", data)):
         raise BoothAuthError("Invalid cookie format (missing name).")
     return cast("list[dict[str, Any]]", data)
 
@@ -277,17 +279,6 @@ def cookies_to_jar(cookies: list[dict[str, Any]]) -> dict[str, str]:
 # ---------------------------------------------------------------------------
 # Login
 # ---------------------------------------------------------------------------
-
-
-def _looks_logged_out(url: str) -> bool:
-    lowered = (url or "").lower()
-    if "login" in lowered:
-        return True
-    try:
-        host = urlsplit(lowered).hostname
-    except ValueError:
-        return False
-    return host == "accounts.pixiv.net"
 
 
 def _verify_login(page: Any, timeout_ms: int = 30000) -> bool:
@@ -496,7 +487,7 @@ def status(path: str | Path | None = None, verify_network: bool = False) -> dict
     if verify_network:
         response = net.request(LIBRARY_URL, cookies=cookies, timeout=20)
         final = str(response.url)
-        if response.status_code in (401, 403) or _looks_logged_out(final):
+        if response.status_code in (401, 403) or net.looks_logged_out(final):
             raise BoothAuthError("Cookies are no longer valid.")
         info["http_status"] = response.status_code
 
